@@ -1,0 +1,40 @@
+{
+  "name": "ODINE — Music Player",
+  "short_name": "ODINE",
+  "description": "Minimal, high-precision client-side PWA music player with embedded synced lyrics and modular Web Audio DSP.",
+  "lang": "fa",
+  "dir": "rtl",
+  "start_url": "./index.html",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0e0e12",
+  "theme_color": "#141419",
+  "categories": ["music", "entertainment", "utilities"],
+  "icons": [
+    {
+      "src": "./assets/logo-mark.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    },
+    {
+      "src": "./assets/logo-mark.svg",
+      "sizes": "192x192 512x512",
+      "type": "image/svg+xml",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Lyrics Studio",
+      "short_name": "Lyrics",
+      "url": "./index.html#lyrics-studio"
+    },
+    {
+      "name": "Audio Lab",
+      "short_name": "DSP",
+      "url": "./index.html#audio-lab"
+    }
+  ]
+}

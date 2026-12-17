@@ -1,0 +1,226 @@
+/* ═══════════════ RESET, BASE & UTILITIES ═══════════════ */
+
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+}
+
+html, body {
+  height: 100%;
+  /* Native app feel: disable text selection across UI chrome */
+  -webkit-user-select: none;
+  -moz-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Re-enable selection strictly for editable fields */
+input, textarea, [contenteditable="true"] {
+  -webkit-user-select: text;
+  -moz-user-select: text;
+  user-select: text;
+}
+
+body {
+  font-family: var(--font);
+  font-size: var(--fs-14);
+  line-height: 1.5;
+  background: var(--bg);
+  color: var(--text);
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+button, input, select, textarea {
+  font: inherit;
+  color: inherit;
+}
+
+button {
+  background: none;
+  border: 0;
+  cursor: pointer;
+}
+
+img, svg {
+  display: block;
+  -webkit-user-drag: none;
+  user-drag: none;
+}
+
+h1, h2, h3 {
+  line-height: 1.25;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--accent) 30%, transparent);
+}
+
+:focus {
+  outline: none;
+}
+
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+/* Subtle scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-2) transparent;
+}
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb {
+  background: var(--border-2);
+  border-radius: var(--r-pill);
+  border: 2px solid transparent;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-corner { background: transparent; }
+
+/* SVG sprite host */
+.sprite {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+}
+
+/* Icon system */
+.icon {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.9;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.i-12 { width: 12px; height: 12px; }
+.i-14 { width: 14px; height: 14px; }
+.i-16 { width: 16px; height: 16px; }
+.i-20 { width: 20px; height: 20px; }
+.i-22 { width: 22px; height: 22px; }
+
+/* Directional icon mirroring in RTL */
+html[dir="rtl"] .icon-dir {
+  transform: scaleX(-1);
+}
+
+/* Utilities */
+.ell {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.t-num { font-variant-numeric: tabular-nums; }
+.mono { font-family: var(--font-mono); }
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+/* Album artwork placeholder / real image */
+.art {
+  display: block;
+  position: relative;
+  aspect-ratio: 1 / 1;
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: linear-gradient(135deg, var(--ph-a, var(--ph-1a)), var(--ph-b, var(--ph-1b)));
+  background-size: cover;
+  background-position: center;
+  overflow: hidden;
+}
+.art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.ph-1 { --ph-a: var(--ph-1a); --ph-b: var(--ph-1b); }
+.ph-2 { --ph-a: var(--ph-2a); --ph-b: var(--ph-2b); }
+.ph-3 { --ph-a: var(--ph-3a); --ph-b: var(--ph-3b); }
+.ph-4 { --ph-a: var(--ph-4a); --ph-b: var(--ph-4b); }
+.ph-5 { --ph-a: var(--ph-5a); --ph-b: var(--ph-5b); }
+.ph-6 { --ph-a: var(--ph-6a); --ph-b: var(--ph-6b); }
+
+/* Artist avatar */
+.avatar {
+  display: grid;
+  place-items: center;
+  aspect-ratio: 1 / 1;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--border);
+  font-size: var(--fs-22);
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: rgba(236, 236, 241, 0.85);
+}
+.av-1 { background: hsl(232 14% 21%); }
+.av-2 { background: hsl(200 13% 20%); }
+.av-3 { background: hsl(271 12% 21%); }
+.av-4 { background: hsl(349 12% 21%); }
+.av-5 { background: hsl(152 10% 19%); }
+.av-6 { background: hsl(38 11% 20%); }
+
+/* ═══════════════ SILKY MOTION KEYFRAMES ═══════════════ */
+
+@keyframes view-in {
+  from { opacity: 0; transform: translateY(10px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes tab-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes panel-in {
+  from { opacity: 0; transform: translateX(12px); }
+  to   { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes panel-in-rtl {
+  from { opacity: 0; transform: translateX(-12px); }
+  to   { opacity: 1; transform: translateX(0); }
+}
+
+@keyframes toast-in {
+  from { opacity: 0; transform: translateY(12px) scale(0.96); }
+  to   { opacity: 1; transform: translateY(0) scale(1); }
+}
+
+@keyframes ctx-in {
+  from { opacity: 0; transform: scale(0.95) translateY(-4px); }
+  to   { opacity: 1; transform: scale(1) translateY(0); }
+}
+
+html[dir="rtl"] .panel-content.active {
+  animation-name: panel-in-rtl;
+}
+
+/* Reduced motion honors accessibility */
+html[data-motion="reduced"] *,
+html[data-motion="reduced"] *::before,
+html[data-motion="reduced"] *::after {
+  transition-duration: 0.01s !important;
+  animation-duration: 0.01s !important;
+  animation-iteration-count: 1 !important;
+  scroll-behavior: auto !important;
+}

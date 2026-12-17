@@ -1,0 +1,105 @@
+const CACHE_NAME = 'odine-shell-v1.1.0';
+const IS_LOCAL_DEV = self.location.hostname === '127.0.0.1' || self.location.hostname === 'localhost';
+
+const APP_SHELL = [
+  './',
+  './index.html',
+  './manifest.webmanifest',
+  './assets/logo-mark.svg',
+  './assets/logo-wordmark.svg',
+  './styles/tokens.css',
+  './styles/base.css',
+  './styles/layout.css',
+  './styles/components.css',
+  './styles/views.css',
+  './src/main.js',
+  './src/core/eventBus.js',
+  './src/core/store.js',
+  './src/core/utils.js',
+  './src/i18n/index.js',
+  './src/i18n/locales/fa.js',
+  './src/i18n/locales/en.js',
+  './src/storage/db.js',
+  './src/lyrics/parser.js',
+  './src/lyrics/controller.js',
+  './src/lyrics/lrclib.js',
+  './src/audio/engine.js',
+  './src/audio/tags.js',
+  './src/audio/tagWriter.js',
+  './src/audio/demoSynth.js',
+  './src/audio/dsp/eqNode.js',
+  './src/audio/dsp/normalizer.js',
+  './src/audio/dsp/analyser.js',
+  './src/ui/icons.js',
+  './src/ui/toast.js',
+  './src/ui/renderer.js',
+  './src/ui/playerBar.js',
+  './src/ui/rightPanel.js',
+  './src/ui/nowPlaying.js',
+  './src/ui/lyricsStudio.js',
+  './src/ui/audioDrawer.js',
+  './src/ui/settingsModal.js'
+];
+
+self.addEventListener('install', (event) => {
+  event.waitUntil(
+    caches.open(CACHE_NAME)
+      .then((cache) => cache.addAll(APP_SHELL))
+      .then(() => self.skipWaiting())
+  );
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(
+    caches.keys().then((keys) =>
+      Promise.all(
+        keys
+          .filter((key) => key !== CACHE_NAME)
+          .map((key) => caches.delete(key))
+      )
+    ).then(() => self.clients.claim())
+  );
+});
+
+self.addEventListener('fetch', (event) => {
+  const { request } = event;
+  if (request.method !== 'GET') return;
+
+  const url = new URL(request.url);
+  if (url.origin !== self.location.origin) return;
+
+  // Network-first in local dev so edits always appear immediately on reload
+  if (IS_LOCAL_DEV) {
+    event.respondWith(
+      fetch(request)
+        .then((response) => {
+          if (response && response.status === 200 && response.type === 'basic') {
+            const clone = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+          }
+          return response;
+        })
+        .catch(() => caches.match(request).then((c) => c || (request.mode === 'navigate' ? caches.match('./index.html') : undefined)))
+    );
+    return;
+  }
+
+  // Stale-while-revalidate / cache fallback for offline PWA usage
+  event.respondWith(
+    caches.match(request).then((cached) => {
+      const networkFetch = fetch(request).then((response) => {
+        if (response && response.status === 200 && response.type === 'basic') {
+          const clone = response.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+        }
+        return response;
+      }).catch(() => undefined);
+
+      if (cached) {
+        event.waitUntil(networkFetch);
+        return cached;
+      }
+      return networkFetch.then((res) => res || (request.mode === 'navigate' ? caches.match('./index.html') : undefined));
+    })
+  );
+});
