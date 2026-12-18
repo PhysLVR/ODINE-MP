@@ -7,6 +7,7 @@ const APP_SHELL = [
   './manifest.webmanifest',
   './assets/logo-mark.svg',
   './assets/logo-wordmark.svg',
+  './assets/fonts/Vazirmatn-Variable.woff2',
   './assets/wallpapers/leaves.webp',
   './assets/signatures/vivid.svg',
   './assets/signatures/iran.png',
@@ -17,6 +18,7 @@ const APP_SHELL = [
   './styles/layout.css',
   './styles/components.css',
   './styles/views.css',
+  './styles/miniPlayer.css',
   './src/main.js',
   './src/core/eventBus.js',
   './src/core/store.js',
@@ -24,6 +26,7 @@ const APP_SHELL = [
   './src/core/artistPhotos.js',
   './src/core/importer.js',
   './src/core/importWorker.js',
+  './src/core/treemapLayout.js',
   './src/i18n/index.js',
   './src/i18n/locales/fa.js',
   './src/i18n/locales/en.js',
@@ -41,6 +44,7 @@ const APP_SHELL = [
   './src/audio/dsp/normalizer.js',
   './src/audio/dsp/analyser.js',
   './src/ui/icons.js',
+  './src/ui/a11y.js',
   './src/ui/toast.js',
   './src/ui/wallpapers.js',
   './src/ui/renderer.js',
@@ -48,6 +52,7 @@ const APP_SHELL = [
   './src/ui/rightPanel.js',
   './src/ui/customSelect.js',
   './src/ui/nowPlaying.js',
+  './src/ui/miniPlayer.js',
   './src/ui/lyricsStudio.js',
   './src/ui/audioDrawer.js',
   './src/ui/settingsModal.js'
@@ -56,7 +61,7 @@ const APP_SHELL = [
 self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME)
-      .then((cache) => cache.addAll(APP_SHELL))
+      .then((cache) => Promise.allSettled(APP_SHELL.map((url) => cache.add(url))))
       .then(() => self.skipWaiting())
   );
 });

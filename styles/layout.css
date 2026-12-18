@@ -106,6 +106,29 @@ html[dir="rtl"] .brand-toggle-btn:hover .toggle-glyph,
 html[dir="rtl"] .brand-toggle-btn:focus-visible .toggle-glyph {
   transform: scale(-1, 1);
 }
+@media (hover: none) {
+  .brand-toggle-btn .brand-mark {
+    opacity: 0.72;
+  }
+  .brand-toggle-btn .toggle-glyph {
+    opacity: 0.9;
+    transform: scale(0.82);
+    inset-inline-start: auto;
+    inset-inline-end: 1px;
+    bottom: 1px;
+    top: auto;
+    margin: 0;
+    width: 11px;
+    height: 11px;
+    padding: 1px;
+    border-radius: 3px;
+    background: var(--bg-2);
+    color: var(--accent);
+  }
+  html[dir="rtl"] .brand-toggle-btn .toggle-glyph {
+    transform: scale(-0.82, 0.82);
+  }
+}
 .brand-text {
   font-size: var(--fs-15);
   font-weight: 700;
@@ -258,6 +281,9 @@ html[lang="fa"] .sb-label {
 }
 .sb-item .icon {
   width: 16px;
+  height: 16px;
+  color: var(--muted);
+  transition: color 0.15s ease;
 }
 
 /* Sidebar Batch Lyrics button morphs into filling progress bar while running */
@@ -316,10 +342,6 @@ html[lang="fa"] .sb-label {
 .sb-batch-btn.is-running:hover > span:not(.sb-batch-fill),
 .sb-batch-btn.is-running:hover .sb-batch-pct {
   opacity: 1;
-}
-  height: 16px;
-  color: var(--muted);
-  transition: color 0.15s ease;
 }
 .sb-item:hover { background: var(--panel); color: var(--text); }
 .sb-item:hover .icon { color: var(--dim); }

@@ -143,11 +143,6 @@ export class AudioEngine {
     }
   }
 
-  setPlaybackRate(rate) {
-    const r = Math.max(0.5, Math.min(2, Number(rate) || 1));
-    this.audio.playbackRate = r;
-  }
-
   getPlaybackRate() {
     return this.audio.playbackRate || 1;
   }

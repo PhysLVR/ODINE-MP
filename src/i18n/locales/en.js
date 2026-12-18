@@ -340,7 +340,13 @@ export const en = {
     aboutDesc: 'A fast, minimal, local-first PWA music player with synced lyrics, modular Web Audio DSP, and zero tracking. All audio stays on your device.',
     autoSaveBlobs: 'Cache audio files locally in browser',
     autoSaveDesc: 'Enables offline playback across browser sessions',
-    clearCache: 'Clear entire library'
+    clearCache: 'Clear entire library',
+    visualsTitle: 'Cover & Visualizer Style',
+    visualsDesc: 'Choose default artwork for missing covers and visualizer mode',
+    permissionsTitle: 'File Permissions',
+    permissionsDesc: 'Manage write access for embedding synced lyrics directly into MP3 files',
+    networkTitle: 'Network & Artist Photos',
+    networkDesc: 'Control background bandwidth usage and artist photo downloads'
   },
   prompts: {
     newPlaylist: 'New playlist name:',
@@ -395,5 +401,26 @@ export const en = {
     done: 'Finished: {ok} updated, {inst} instrumental, {skip} skipped, {fail} failed',
     cancelled: 'Stopped at {done} of {total} ({ok} updated)',
     empty: 'No eligible tracks for this action.'
+  },
+  miniPlayer: {
+    title: 'Mini Player',
+    settingsDesc: 'Show or hide optional buttons inside the mini player',
+    buttonsTitle: 'Mini Player Buttons',
+    coreHint: 'Core transport buttons (Play, Previous, Next) are always visible.',
+    buttonCount: '{count} buttons',
+    optShuffle: 'Shuffle',
+    optRepeat: 'Repeat',
+    optLyrics: 'Lyrics button',
+    optVolume: 'Volume percentage (scrollable)',
+    optCollapse: 'Size toggle (Expand / Compact)',
+    expand: 'Expand mini player',
+    compact: 'Compact mini player',
+    lyrics: 'Toggle lyrics',
+    volumeHint: 'Scroll to adjust volume smoothly · Click to mute',
+    shuffle: 'Shuffle',
+    repeatOff: 'Repeat off',
+    repeatAll: 'Repeat all',
+    repeatOne: 'Repeat one',
+    noLyrics: 'No synced lyrics available'
   }
 };

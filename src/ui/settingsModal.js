@@ -84,7 +84,7 @@ export function initSettingsModal() {
     panes.forEach((pane) => {
       pane.classList.toggle('active', pane.dataset.setPane === tabName);
     });
-    if (tabName === 'library') refreshPermStatus();
+    if (tabName === 'library' || tabName === 'library-permissions') refreshPermStatus();
   };
 
   tabs.forEach((btn) => {
@@ -136,8 +136,44 @@ export function initSettingsModal() {
     document.querySelectorAll('.lang-toggle').forEach((btn) => {
       btn.textContent = s.lang === 'fa' ? 'EN' : 'فا';
     });
+    if (typeof syncMiniPlayerSwitches === 'function') syncMiniPlayerSwitches();
+    if (typeof renderSettingsEq === 'function') renderSettingsEq();
     if (typeof renderWallGrid === 'function') renderWallGrid();
   };
+
+  // Mini Player optional button switches
+  const mpSwitches = modal?.querySelectorAll('[data-mp-opt]') || [];
+  const mpCountLabel = document.getElementById('set-mp-count-label');
+  const getMpButtons = () => ({
+    collapse: true,
+    lyrics: true,
+    volume: true,
+    shuffle: true,
+    repeat: true,
+    ...(store.get('settings').miniPlayerButtons || {})
+  });
+  const syncMiniPlayerSwitches = () => {
+    const opts = getMpButtons();
+    let enabled = 0;
+    mpSwitches.forEach((sw) => {
+      const key = sw.dataset.mpOpt;
+      const isOn = opts[key] !== false;
+      if (isOn) enabled++;
+      sw.setAttribute('aria-checked', String(isOn));
+    });
+    if (mpCountLabel) {
+      mpCountLabel.textContent = t('miniPlayer.buttonCount', { count: enabled });
+    }
+  };
+  mpSwitches.forEach((sw) => {
+    sw.addEventListener('click', () => {
+      const key = sw.dataset.mpOpt;
+      const current = getMpButtons();
+      const next = { ...current, [key]: !(current[key] !== false) };
+      store.updateSettings({ miniPlayerButtons: next });
+      syncMiniPlayerSwitches();
+    });
+  });
 
   const open = (trigger) => {
     returnFocus = trigger || null;
@@ -356,10 +392,32 @@ export function initSettingsModal() {
   const importBtn = document.getElementById('btn-import-backup');
   const backupInput = document.getElementById('backup-file-input');
 
-  exportBtn?.addEventListener('click', () => {
+  exportBtn?.addEventListener('click', async () => {
+    const tracks = store.get('tracks') || [];
+    const manifest = tracks.map((tr) => ({
+      id: tr.id,
+      fileKey: tr.fileKey || '',
+      title: tr.title || '',
+      artist: tr.artist || '',
+      album: tr.album || ''
+    }));
+    const lyricsMap = {};
+    for (const tr of tracks) {
+      try {
+        const rec = await db.getLyrics(tr.id);
+        if (rec?.raw) {
+          lyricsMap[tr.id] = {
+            raw: rec.raw,
+            source: rec.source || 'sidecar-lrc',
+            format: rec.format || 'plain',
+            fileKey: tr.fileKey || ''
+          };
+        }
+      } catch { /* ignore */ }
+    }
     const payload = {
       app: 'odine-music-player',
-      version: 1,
+      version: 2,
       exportedAt: new Date().toISOString(),
       settings: store.get('settings'),
       favorites: Array.from(store.get('favorites') || []),
@@ -367,7 +425,9 @@ export function initSettingsModal() {
       recentIds: store.get('recentIds') || [],
       playCounts: store.get('playCounts') || {},
       playHistory: store.get('playHistory') || [],
-      artistPhotos: store.get('artistPhotos') || {}
+      artistPhotos: store.get('artistPhotos') || {},
+      manifest,
+      lyrics: lyricsMap
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -417,6 +477,19 @@ export function initSettingsModal() {
       if (data.artistPhotos && typeof data.artistPhotos === 'object') {
         await setArtistPhotosBulk(data.artistPhotos);
       }
+      if (data.lyrics && typeof data.lyrics === 'object') {
+        const byFileKey = new Map((store.get('tracks') || []).filter((t) => t.fileKey).map((t) => [t.fileKey.toLowerCase(), t.id]));
+        const validTrackIds = new Set((store.get('tracks') || []).map((t) => t.id));
+        for (const [id, rec] of Object.entries(data.lyrics)) {
+          if (!rec?.raw) continue;
+          const targetId = validTrackIds.has(id)
+            ? id
+            : (rec.fileKey ? byFileKey.get(rec.fileKey.toLowerCase()) : null);
+          if (targetId) {
+            await db.saveLyrics(targetId, rec.raw, rec.source || 'backup', rec.format || 'plain');
+          }
+        }
+      }
       applyAll();
       syncPreviewCards();
       syncNetworkToggles();
@@ -436,11 +509,17 @@ export function initSettingsModal() {
     const s = store.get('settings');
     const gains = Array.isArray(s.eqGains) && s.eqGains.length === EQ_FREQUENCIES.length ? s.eqGains : EQ_FREQUENCIES.map(() => 0);
     if (eqEnableSw) eqEnableSw.setAttribute('aria-checked', String(s.eqEnabled !== false));
-    if (eqPresetLbl) eqPresetLbl.textContent = s.eqPreset ? (s.eqPreset.charAt(0).toUpperCase() + s.eqPreset.slice(1)) : 'Custom';
+    if (eqPresetLbl) {
+      const pKey = s.eqPreset || 'custom';
+      const localized = t(`audioLab.presets.${pKey}`);
+      eqPresetLbl.textContent = localized !== `audioLab.presets.${pKey}` ? localized : (pKey.charAt(0).toUpperCase() + pKey.slice(1));
+    }
     if (eqPresetsEl) {
-      eqPresetsEl.innerHTML = Object.keys(EQ_PRESETS).map((key) => `
-        <button class="eq-chip ${s.eqPreset === key ? 'active' : ''}" type="button" data-eq-preset="${key}">${key.charAt(0).toUpperCase() + key.slice(1)}</button>
-      `).join('');
+      eqPresetsEl.innerHTML = Object.keys(EQ_PRESETS).map((key) => {
+        const lbl = t(`audioLab.presets.${key}`);
+        const text = lbl !== `audioLab.presets.${key}` ? lbl : (key.charAt(0).toUpperCase() + key.slice(1));
+        return `<button class="eq-chip ${s.eqPreset === key ? 'active' : ''}" type="button" data-eq-preset="${key}">${text}</button>`;
+      }).join('');
     }
     if (eqSlidersEl) {
       eqSlidersEl.innerHTML = EQ_FREQUENCIES.map((freq, idx) => {
@@ -482,7 +561,10 @@ export function initSettingsModal() {
     audioEngine.setEqBand?.(idx, val);
     const lbl = inp.parentElement?.querySelector('.set-eq-val');
     if (lbl) lbl.textContent = val > 0 ? `+${val}` : String(val);
-    if (eqPresetLbl) eqPresetLbl.textContent = 'Custom';
+    if (eqPresetLbl) {
+      const customLbl = t('audioLab.presets.custom');
+      eqPresetLbl.textContent = customLbl !== 'audioLab.presets.custom' ? customLbl : 'Custom';
+    }
   });
   eqResetBtn?.addEventListener('click', () => {
     const gains = EQ_FREQUENCIES.map(() => 0);

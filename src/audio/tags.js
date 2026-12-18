@@ -29,6 +29,13 @@ function decodeText(bytes, encoding = 0) {
     const utf8 = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
     return utf8.replace(/\0/g, '').trim();
   } catch {
+    // Legacy Persian/Arabic MP3 tags often use Windows-1256 stored as Latin-1 (0x00)
+    const hasHighBytes = bytes.some((b) => b >= 0xc0 && b <= 0xfe);
+    if (hasHighBytes) {
+      try {
+        return new TextDecoder('windows-1256').decode(bytes).replace(/\0/g, '').trim();
+      } catch { /* fall through */ }
+    }
     return new TextDecoder('iso-8859-1').decode(bytes).replace(/\0/g, '').trim();
   }
 }
@@ -131,6 +138,7 @@ async function parseID3v2(buffer) {
 
     if (id === 'TIT2') result.title = decodeText(frame.subarray(1), frame[0]);
     else if (id === 'TPE1') result.artist = decodeText(frame.subarray(1), frame[0]);
+    else if (id === 'TPE2') result.albumArtist = decodeText(frame.subarray(1), frame[0]);
     else if (id === 'TALB') result.album = decodeText(frame.subarray(1), frame[0]);
     else if (id === 'TDRC' || id === 'TYER') result.year = decodeText(frame.subarray(1), frame[0]).slice(0, 4);
     else if (id === 'TRCK') result.track = decodeText(frame.subarray(1), frame[0]);
@@ -237,6 +245,7 @@ async function parseFlac(buffer) {
           const val = kv.slice(eq + 1).trim();
           if (key === 'TITLE') result.title = val;
           else if (key === 'ARTIST') result.artist = val;
+          else if (key === 'ALBUMARTIST' || key === 'ALBUM ARTIST') result.albumArtist = val;
           else if (key === 'ALBUM') result.album = val;
           else if (key === 'DATE' || key === 'YEAR') result.year = val.slice(0, 4);
           else if (key === 'TRACKNUMBER') result.track = val;
@@ -434,8 +443,16 @@ export async function parseAudioFileTags(file) {
     return await parseFlac(buffer);
   }
   if (name.endsWith('.m4a') || name.endsWith('.mp4') || file.type === 'audio/mp4') {
-    const buffer = await file.slice(0, sliceSize).arrayBuffer();
-    return parseMp4Lyrics(buffer);
+    const headBuffer = await file.slice(0, sliceSize).arrayBuffer();
+    const res = parseMp4Lyrics(headBuffer);
+    // If metadata atoms (moov) are at the end of the file, also scan the tail slice
+    if (!res.title && !res.artist && !res.uslt && file.size > sliceSize) {
+      const tailStart = Math.max(0, file.size - sliceSize);
+      const tailBuffer = await file.slice(tailStart, file.size).arrayBuffer();
+      const tailRes = parseMp4Lyrics(tailBuffer);
+      return { ...res, ...tailRes };
+    }
+    return res;
   }
   if (name.endsWith('.ogg') || name.endsWith('.opus')) {
     return { format: 'OGG' };

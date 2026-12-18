@@ -493,13 +493,13 @@ function renderStatsView(tracks, artists) {
           <span class="stats-cov-seg synced" style="width:${syncedPct.toFixed(1)}%" title="${escapeHtml(t('views.statsCovSynced'))}: ${syncedCnt}"></span>
           <span class="stats-cov-seg plain" style="width:${plainPct.toFixed(1)}%" title="${escapeHtml(t('views.statsCovPlain'))}: ${plainCnt}"></span>
           <span class="stats-cov-seg inst" style="width:${instPct.toFixed(1)}%" title="${escapeHtml(t('views.statsCovInst'))}: ${instCnt}"></span>
-          <span class="stats-cov-seg miss" style="width:${missingPct.toFixed(1)}%" title="${escapeHtml(t('views.statsCovMissing'))}: ${missingCnt}"></span>
+          <span class="stats-cov-seg none" style="width:${missingPct.toFixed(1)}%" title="${escapeHtml(t('views.statsCovMissing'))}: ${missingCnt}"></span>
         </div>
         <div class="stats-cov-legend">
-          <span><i class="stats-dot synced"></i>${escapeHtml(t('views.statsCovSynced'))} <b class="t-num">${num(syncedCnt)}</b></span>
-          <span><i class="stats-dot plain"></i>${escapeHtml(t('views.statsCovPlain'))} <b class="t-num">${num(plainCnt)}</b></span>
-          <span><i class="stats-dot inst"></i>${escapeHtml(t('views.statsCovInst'))} <b class="t-num">${num(instCnt)}</b></span>
-          <span><i class="stats-dot miss"></i>${escapeHtml(t('views.statsCovMissing'))} <b class="t-num">${num(missingCnt)}</b></span>
+          <span><i class="stats-cov-dot synced"></i>${escapeHtml(t('views.statsCovSynced'))} <b class="t-num">${num(syncedCnt)}</b></span>
+          <span><i class="stats-cov-dot plain"></i>${escapeHtml(t('views.statsCovPlain'))} <b class="t-num">${num(plainCnt)}</b></span>
+          <span><i class="stats-cov-dot inst"></i>${escapeHtml(t('views.statsCovInst'))} <b class="t-num">${num(instCnt)}</b></span>
+          <span><i class="stats-cov-dot none"></i>${escapeHtml(t('views.statsCovMissing'))} <b class="t-num">${num(missingCnt)}</b></span>
         </div>
       </section>
 
@@ -733,7 +733,12 @@ function renderHomeView(tracks, albums, playlists, favorites) {
 
   const categories = getHomeCategories(tracks, favorites);
   if (!categories.some((c) => c.id === activeCategory)) activeCategory = 'all';
-  const shelfTracks = applyCategoryFilter(tracks, activeCategory, favorites).slice(0, 20);
+  const playCounts = store.get('playCounts') || {};
+  const filteredShelf = applyCategoryFilter(tracks, activeCategory, favorites);
+  const shelfTracks = (activeCategory === 'all'
+    ? [...filteredShelf].sort((a, b) => (playCounts[b.id] || 0) - (playCounts[a.id] || 0))
+    : filteredShelf
+  ).slice(0, 20);
 
   homeBody.innerHTML = `
     <div class="home-shell">
@@ -890,7 +895,7 @@ function renderActiveViewOnly(viewName = store.get('view') || 'home') {
         const H = Math.max(Math.round(window.innerHeight - 190), Math.round((totalW * targetUnit * targetUnit) / W));
 
         if (!capped.length) {
-          host.innerHTML = `<div class="tm-empty">${escapeHtml(t('empty.title') || 'آهنگی با پخش معتبر نیست')}</div>`;
+          host.innerHTML = `<div class="tm-empty">${escapeHtml(t('views.emptyTitle') || 'آهنگی با پخش معتبر نیست')}</div>`;
         } else {
           const { rects } = squarify(capped, W, H, 1);
           const gap = 8;
@@ -925,15 +930,40 @@ function renderActiveViewOnly(viewName = store.get('view') || 'home') {
   } else if (viewName === 'albums') {
     const albumsCount = document.getElementById('albums-count');
     const albumsBody = document.getElementById('view-albums-body');
-    if (albumsCount) albumsCount.textContent = t('views.albumCount', { count: albums.length });
-    if (albumsBody) {
+    const activeAlbumName = store.get('activeAlbumName');
+    const activeAlbum = activeAlbumName
+      ? albums.find((a) => a.name.toLowerCase() === activeAlbumName.toLowerCase())
+      : null;
+
+    if (activeAlbum && albumsBody) {
+      if (albumsCount) albumsCount.textContent = activeAlbum.name;
+      albumsBody.innerHTML = `
+        <div style="display:flex; align-items:center; gap:20px; margin-bottom:24px; flex-wrap:wrap;">
+          <div style="width:132px; height:132px; flex:none; border-radius:var(--r-lg); overflow:hidden;">
+            ${renderArt({ ph: activeAlbum.ph, cover: activeAlbum.cover })}
+          </div>
+          <div style="flex:1; min-width:200px;">
+            <h2 class="hs-title" style="margin:0 0 6px;">${escapeHtml(activeAlbum.name)}</h2>
+            <p class="card-sub" style="margin:0 0 14px;">${escapeHtml(activeAlbum.artist)}${activeAlbum.year ? ` · ${num(activeAlbum.year)}` : ''} · ${escapeHtml(t('views.trackCount', { count: activeAlbum.tracks.length }))}</p>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button class="btn primary" type="button" data-play-album="${escapeHtml(activeAlbum.name)}">${icon('i-play')} ${escapeHtml(t('player.play'))}</button>
+              <button class="btn" type="button" data-shuffle-album="${escapeHtml(activeAlbum.name)}">${icon('i-shuffle')} پخش تصادفی</button>
+              <button class="btn" type="button" data-action="back-albums">${escapeHtml(t('player.back'))}</button>
+            </div>
+          </div>
+        </div>
+        <div id="album-table-host"></div>
+      `;
+      renderChunkedTable(document.getElementById('album-table-host'), 'songs', activeAlbum.tracks, activeAlbum.name);
+    } else if (albumsBody) {
+      if (albumsCount) albumsCount.textContent = t('views.albumCount', { count: albums.length });
       const slice = albums.slice(0, 120);
       albumsBody.innerHTML = slice.length
         ? `<div class="card-grid">${slice.map((al) => `
-            <article class="card" data-play-first="${escapeHtml(al.tracks[0].id)}">
+            <article class="card" data-open-album="${escapeHtml(al.name)}" tabindex="0">
               <div class="card-art">
                 ${renderArt({ ph: al.ph, cover: al.cover })}
-                <button class="play-fab" type="button" aria-label="${escapeHtml(t('player.play'))}">${icon('i-play')}</button>
+                <button class="play-fab" type="button" data-play-first="${escapeHtml(al.tracks[0].id)}" aria-label="${escapeHtml(t('player.play'))}">${icon('i-play')}</button>
               </div>
               <p class="card-title ell">${escapeHtml(al.name)}</p>
               <p class="card-sub ell">${escapeHtml(al.artist)}${al.year ? ` · ${num(al.year)}` : ''}</p>
@@ -1006,9 +1036,13 @@ function renderActiveViewOnly(viewName = store.get('view') || 'home') {
       if (activePl) {
         const plTracks = activePl.trackIds.map((id) => tracks.find((tr) => tr.id === id)).filter(Boolean);
         plBody.innerHTML = `
-          <div style="margin-bottom:16px; display:flex; align-items:center; justify-content:space-between; gap:12px;">
+          <div style="margin-bottom:16px; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
             <h2 class="hs-title" style="margin:0">${escapeHtml(activePl.name)}</h2>
-            <button class="btn" type="button" data-action="back-playlists">${escapeHtml(t('player.back'))}</button>
+            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+              <button class="btn" type="button" data-action="rename-playlist" data-pl-id="${escapeHtml(activePl.id)}">تغییر نام</button>
+              <button class="btn" type="button" data-action="delete-playlist" data-pl-id="${escapeHtml(activePl.id)}">حذف پلی‌لیست</button>
+              <button class="btn" type="button" data-action="back-playlists">${escapeHtml(t('player.back'))}</button>
+            </div>
           </div>
           <div id="playlist-table-host"></div>
         `;
@@ -1190,6 +1224,48 @@ export function bindViewEvents(handlers) {
       return;
     }
 
+    const openAlbumBtn = e.target.closest('[data-open-album]');
+    if (openAlbumBtn && !e.target.closest('[data-play-first]')) {
+      store.set('activeAlbumName', openAlbumBtn.dataset.openAlbum);
+      dirtyViews.add('albums');
+      handlers.setView('albums');
+      renderActiveViewOnly('albums');
+      return;
+    }
+
+    const backAlbums = e.target.closest('[data-action="back-albums"]');
+    if (backAlbums) {
+      store.set('activeAlbumName', null);
+      renderActiveViewOnly('albums');
+      return;
+    }
+
+    const playAlbumBtn = e.target.closest('[data-play-album]');
+    if (playAlbumBtn) {
+      const name = playAlbumBtn.dataset.playAlbum;
+      const { albums: allAlbums } = ensureDerived();
+      const al = allAlbums.find((a) => a.name.toLowerCase() === String(name).toLowerCase());
+      if (al?.tracks.length) {
+        store.set('queue', al.tracks.map((tr) => tr.id));
+        handlers.playTrack(al.tracks[0].id, true);
+      }
+      return;
+    }
+
+    const shufAlbumBtn = e.target.closest('[data-shuffle-album]');
+    if (shufAlbumBtn) {
+      const name = shufAlbumBtn.dataset.shuffleAlbum;
+      const { albums: allAlbums } = ensureDerived();
+      const al = allAlbums.find((a) => a.name.toLowerCase() === String(name).toLowerCase());
+      if (al?.tracks.length) {
+        const shuffled = [...al.tracks].sort(() => Math.random() - 0.5).map((tr) => tr.id);
+        store.set('queue', shuffled);
+        store.set('shuffle', true);
+        handlers.playTrack(shuffled[0], true);
+      }
+      return;
+    }
+
     const shufArtistBtn = e.target.closest('[data-shuffle-artist]');
     if (shufArtistBtn) {
       const name = shufArtistBtn.dataset.shuffleArtist;
@@ -1262,17 +1338,51 @@ export function bindViewEvents(handlers) {
     }
   });
 
+  // Global delegation for sidebar playlists (outside .view-wrap)
+  document.getElementById('sb-playlist-items')?.addEventListener('click', (e) => {
+    const openPl = e.target.closest('[data-open-playlist]');
+    if (!openPl) return;
+    store.set('activePlaylistId', openPl.dataset.openPlaylist);
+    dirtyViews.add('playlists');
+    handlers.setView('playlists');
+    renderActiveViewOnly('playlists');
+  });
+
   viewWrap.addEventListener('keydown', (e) => {
     const carousel = e.target.closest('.home-carousel');
-    if (!carousel) return;
-    if (e.key === 'ArrowLeft') {
-      e.preventDefault();
-      carouselIndex -= 1;
-      updateCarouselOffsets();
-    } else if (e.key === 'ArrowRight') {
-      e.preventDefault();
-      carouselIndex += 1;
-      updateCarouselOffsets();
+    if (carousel) {
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        e.stopPropagation();
+        carouselIndex -= 1;
+        updateCarouselOffsets();
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        e.stopPropagation();
+        carouselIndex += 1;
+        updateCarouselOffsets();
+      }
+      return;
+    }
+
+    // Roving tabindex keyboard navigation for track lists
+    const row = e.target.closest('.t-row[data-track-id]');
+    if (row) {
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        e.stopPropagation();
+        const rows = Array.from(viewWrap.querySelectorAll('.t-row[data-track-id]')).filter((el) => el.offsetParent !== null);
+        const idx = rows.indexOf(row);
+        const nextIdx = e.key === 'ArrowDown' ? Math.min(rows.length - 1, idx + 1) : Math.max(0, idx - 1);
+        if (nextIdx !== idx && rows[nextIdx]) {
+          row.setAttribute('tabindex', '-1');
+          rows[nextIdx].setAttribute('tabindex', '0');
+          rows[nextIdx].focus();
+        }
+      } else if (e.key === 'Enter' && e.target === row) {
+        e.preventDefault();
+        handlers.playTrack(row.dataset.trackId, true);
+      }
     }
   });
 

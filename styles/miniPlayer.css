@@ -1,0 +1,660 @@
+/* ═══════════════ ODINE FULL-OPTION COMPACT MINI PLAYER ═══════════════
+   Strictly stacked non-overlapping vertical bands with exact pixel heights:
+   1. Integrated top seek + marquee strip (Title · Artist + Timer over live progress fill, 30px / 26px compact)
+   2. Main control row (72px expanded / 56px compact)
+   3. Collapsible 2-line synced lyrics strip (56px, Now Playing blur-morph)
+*/
+
+.mp-shell {
+  --mp-surface: var(--panel, #171b26);
+  --mp-border: var(--border-2, rgba(255, 255, 255, 0.12));
+  --mp-track-bg: color-mix(in srgb, var(--text, #eef1f6) 6%, transparent);
+  --mp-chip-bg: color-mix(in srgb, var(--text, #eef1f6) 6%, transparent);
+  --mp-chip-hover: color-mix(in srgb, var(--text, #eef1f6) 12%, transparent);
+  --mp-shadow-accent: 0 8px 22px -4px color-mix(in srgb, var(--accent, #6366f1) 52%, transparent);
+  --mp-ease-np: cubic-bezier(0.22, 1, 0.36, 1);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  background: var(--mp-surface);
+  color: var(--text, #eef1f6);
+  font-family: var(--font, system-ui, sans-serif);
+  overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+  box-sizing: border-box;
+}
+
+/* Soft ambient tint behind controls */
+.mp-ambient {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: center;
+  filter: blur(36px) saturate(1.25);
+  opacity: 0.14;
+  pointer-events: none;
+  z-index: 0;
+  transition: opacity 0.45s var(--mp-ease-np), background-image 0.45s ease;
+}
+
+.mp-shell > *:not(.mp-ambient) {
+  position: relative;
+  z-index: 1;
+}
+
+/* Optional button visibility controlled from Settings */
+.is-opt-hidden {
+  display: none !important;
+}
+
+/* In-page floating fallback card */
+.mp-float-host {
+  position: fixed;
+  bottom: 96px;
+  inset-inline-end: 20px;
+  width: 460px;
+  max-width: calc(100vw - 24px);
+  border-radius: 18px;
+  border: 1px solid var(--border-2, rgba(255, 255, 255, 0.12));
+  box-shadow: var(--elev-3, 0 20px 52px rgba(0, 0, 0, 0.48));
+  overflow: hidden;
+  z-index: 90;
+  transform: translate3d(0, 14px, 0) scale(0.97);
+  opacity: 0;
+  pointer-events: none;
+  transition: width 0.32s var(--mp-ease-np),
+              transform 0.34s var(--mp-ease-np),
+              opacity 0.24s var(--mp-ease-np);
+}
+.mp-float-host.open {
+  transform: translate3d(0, 0, 0) scale(1);
+  opacity: 1;
+  pointer-events: auto;
+}
+.mp-float-host.is-collapsed {
+  width: 396px;
+}
+
+/* Document PiP body — shell hugs content strictly */
+body.mp-pip-body {
+  margin: 0;
+  padding: 0;
+  background: var(--panel, #171b26);
+  overflow: hidden;
+}
+body.mp-pip-body .mp-shell {
+  justify-content: flex-start;
+}
+
+/* ── 1. Integrated Top Progress Fill + Marquee Title/Artist + Timer ── */
+.mp-top-progress {
+  position: relative;
+  width: 100%;
+  height: 30px;
+  flex: none;
+  background: var(--mp-track-bg);
+  border-bottom: 1px solid var(--border, rgba(255, 255, 255, 0.08));
+  cursor: pointer;
+  direction: ltr;
+  overflow: hidden;
+  box-sizing: border-box;
+  transition: height 0.28s var(--mp-ease-np), background-color 0.2s ease;
+}
+.mp-shell.is-collapsed .mp-top-progress {
+  height: 26px;
+}
+.mp-top-progress:hover {
+  background: color-mix(in srgb, var(--text, #eef1f6) 9%, transparent);
+}
+
+/* Translucent full-height progress wash behind the title */
+.mp-top-progress-fill {
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--accent, #6366f1) 24%, transparent);
+  transform-origin: left center;
+  transform: scaleX(0);
+  will-change: transform;
+  pointer-events: none;
+}
+
+/* Crisp glowing progress edge along the bottom of the top strip */
+.mp-top-progress-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: var(--accent, #6366f1);
+  transform-origin: left center;
+  transform: scaleX(0);
+  will-change: transform;
+  pointer-events: none;
+}
+
+.mp-top-content {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 100%;
+  padding: 0 12px;
+  box-sizing: border-box;
+  pointer-events: none;
+}
+
+.mp-ticker-viewport {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  mask-image: linear-gradient(to right, transparent 0, #000 10px, #000 calc(100% - 10px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 10px, #000 calc(100% - 10px), transparent 100%);
+  pointer-events: auto;
+}
+
+.mp-ticker-track {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  line-height: 1.25;
+  will-change: transform;
+  padding-inline: 2px;
+}
+
+.mp-ticker-title {
+  font-weight: 600;
+  color: var(--text, #eef1f6);
+}
+.mp-ticker-sep {
+  color: var(--muted, #6c7587);
+}
+.mp-ticker-artist {
+  font-weight: 400;
+  color: var(--dim, #9aa3b2);
+}
+
+/* Smooth GPU-composited marquee ONLY when text overflows */
+.mp-ticker-viewport.is-overflowing .mp-ticker-track {
+  animation: mp-marquee var(--mp-mq-dur, 10s) linear infinite;
+}
+.mp-ticker-viewport:hover .mp-ticker-track {
+  animation-play-state: paused;
+}
+
+@keyframes mp-marquee {
+  0%, 16% {
+    transform: translateX(0);
+  }
+  84%, 100% {
+    transform: translateX(var(--mp-mq-dist, -40px));
+  }
+}
+
+.mp-ticker-time {
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text, #eef1f6);
+  opacity: 0.85;
+  flex: none;
+  direction: ltr;
+}
+
+/* ── 2. Main Control Row (exact non-shrinking height, always LTR) ── */
+.mp-main-row {
+  display: grid;
+  grid-template-columns: auto 1fr auto;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  height: 72px;
+  direction: ltr;
+  flex: none;
+  box-sizing: border-box;
+  transition: padding 0.28s var(--mp-ease-np),
+              height 0.28s var(--mp-ease-np),
+              gap 0.28s var(--mp-ease-np);
+}
+
+/* Left: Expand/Compact · Lyrics · Scrollable % Volume */
+.mp-side-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.mp-side-left.is-empty {
+  display: none;
+}
+
+.mp-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--dim, #9aa3b2);
+  cursor: pointer;
+  padding: 0;
+  flex: none;
+  transition: background-color 0.18s var(--mp-ease-np),
+              color 0.18s var(--mp-ease-np),
+              border-color 0.18s var(--mp-ease-np),
+              width 0.28s var(--mp-ease-np),
+              height 0.28s var(--mp-ease-np),
+              transform 0.16s var(--mp-ease-np);
+}
+.mp-btn:hover {
+  background: var(--mp-chip-hover);
+  color: var(--text, #eef1f6);
+}
+.mp-btn:active {
+  transform: scale(0.92);
+}
+.mp-btn svg {
+  width: 15px;
+  height: 15px;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* Tactile rounded chip style for Expand & Lyrics controls */
+.mp-icon-chip {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--mp-chip-bg);
+  border: 1px solid color-mix(in srgb, var(--text, #eef1f6) 8%, transparent);
+}
+.mp-icon-chip:hover {
+  background: var(--mp-chip-hover);
+  border-color: color-mix(in srgb, var(--text, #eef1f6) 16%, transparent);
+}
+.mp-icon-chip.is-active {
+  background: color-mix(in srgb, var(--accent, #6366f1) 18%, transparent);
+  border-color: color-mix(in srgb, var(--accent, #6366f1) 46%, transparent);
+  color: var(--accent, #6366f1);
+}
+
+/* Shuffle & Repeat mode buttons */
+.mp-btn.mp-mode {
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  color: var(--muted, #6c7587);
+}
+.mp-btn.mp-mode svg {
+  width: 14px;
+  height: 14px;
+}
+.mp-btn.mp-mode.is-active {
+  color: var(--accent, #6366f1);
+  background: color-mix(in srgb, var(--accent, #6366f1) 14%, transparent);
+}
+
+/* Fixed percentage readout button — pointer cursor, wheel smoothly changes volume */
+.mp-vol-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  height: 28px;
+  padding: 0 8px 2px;
+  border-radius: 8px;
+  border: 1px solid color-mix(in srgb, var(--text, #eef1f6) 9%, transparent);
+  background: var(--mp-chip-bg);
+  color: var(--text, #eef1f6);
+  font-family: inherit;
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+  cursor: pointer;
+  overflow: hidden;
+  flex: none;
+  transition: background-color 0.18s var(--mp-ease-np),
+              border-color 0.2s var(--mp-ease-np),
+              color 0.18s var(--mp-ease-np),
+              box-shadow 0.24s var(--mp-ease-np),
+              min-width 0.28s var(--mp-ease-np),
+              height 0.28s var(--mp-ease-np),
+              padding 0.28s var(--mp-ease-np),
+              font-size 0.28s var(--mp-ease-np);
+}
+.mp-vol-chip:hover {
+  background: var(--mp-chip-hover);
+  border-color: color-mix(in srgb, var(--text, #eef1f6) 18%, transparent);
+}
+.mp-vol-chip.is-adjusting {
+  border-color: color-mix(in srgb, var(--accent, #6366f1) 60%, transparent);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent, #6366f1) 18%, transparent);
+}
+.mp-vol-chip.is-muted {
+  color: var(--muted, #6c7587);
+}
+.mp-vol-num {
+  position: relative;
+  z-index: 1;
+  pointer-events: none;
+}
+.mp-vol-bar {
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  bottom: 3px;
+  height: 2px;
+  border-radius: 9999px;
+  background: color-mix(in srgb, var(--text, #eef1f6) 14%, transparent);
+  overflow: hidden;
+  pointer-events: none;
+}
+.mp-vol-bar-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--accent, #6366f1);
+  transform-origin: left center;
+  transform: scaleX(0.82);
+  transition: transform 0.12s var(--mp-ease-np);
+}
+.mp-vol-chip.is-muted .mp-vol-bar-fill {
+  background: var(--muted, #6c7587);
+}
+
+/* Center: Shuffle · Prev · Squircle Play/Pause · Next · Repeat */
+.mp-transport {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+.mp-btn.mp-skip svg {
+  fill: currentColor;
+  stroke: none;
+  width: 15px;
+  height: 15px;
+}
+
+/* Hero squircle Play/Pause button */
+.mp-btn.mp-play {
+  width: 44px;
+  height: 44px;
+  border-radius: 14px;
+  background: var(--accent, #6366f1);
+  color: var(--on-accent, #ffffff);
+  box-shadow: var(--mp-shadow-accent);
+  transition: transform 0.18s var(--mp-ease-np),
+              filter 0.18s ease,
+              box-shadow 0.24s ease,
+              width 0.3s var(--mp-ease-np),
+              height 0.3s var(--mp-ease-np),
+              border-radius 0.3s var(--mp-ease-np);
+}
+.mp-btn.mp-play:hover {
+  filter: brightness(1.07);
+  background: var(--accent, #6366f1);
+  color: var(--on-accent, #ffffff);
+  transform: translateY(-1px);
+}
+.mp-btn.mp-play:active {
+  transform: scale(0.94);
+}
+.mp-btn.mp-play svg {
+  width: 18px;
+  height: 18px;
+  fill: currentColor;
+  stroke: none;
+}
+
+/* Right: Rounded-square album art (+ close button in fallback only) */
+.mp-side-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.mp-art {
+  width: 48px;
+  height: 48px;
+  flex: none;
+  border-radius: 12px;
+  overflow: hidden;
+  border: 1px solid color-mix(in srgb, var(--text, #eef1f6) 10%, transparent);
+  background: linear-gradient(135deg, var(--ph-a, #242a3d), var(--ph-b, #151926));
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22);
+  transition: width 0.3s var(--mp-ease-np),
+              height 0.3s var(--mp-ease-np),
+              border-radius 0.3s var(--mp-ease-np);
+}
+.mp-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.mp-close-fallback {
+  display: none;
+}
+.mp-float-host .mp-close-fallback {
+  display: inline-flex;
+  width: 24px;
+  height: 24px;
+}
+
+/* ── Smooth Collapsible Band Wrapper ── */
+.mp-band {
+  display: grid;
+  grid-template-rows: 0fr;
+  flex: none;
+  transition: grid-template-rows 0.34s var(--mp-ease-np);
+}
+.mp-band-inner {
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* ── 3. Compact 2-Line Synced Lyrics Strip (matches Now Playing blur-morph) ── */
+.mp-shell.has-lyrics .mp-lyrics-band {
+  grid-template-rows: 1fr;
+}
+
+.mp-lyrics-strip {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+  height: 56px;
+  padding: 8px 14px;
+  border-top: 1px solid var(--border, rgba(255, 255, 255, 0.08));
+  background: color-mix(in srgb, var(--bg, #0b0e14) 55%, transparent);
+  text-align: center;
+  box-sizing: border-box;
+  opacity: 0;
+  filter: blur(14px);
+  transform: translate3d(0, 12px, 0) scale(0.97);
+  pointer-events: none;
+  will-change: opacity, filter, transform;
+  transition: opacity 0.56s var(--mp-ease-np),
+              filter 0.68s var(--mp-ease-np),
+              transform 0.68s var(--mp-ease-np);
+}
+.mp-shell.has-lyrics .mp-lyrics-strip {
+  opacity: 1;
+  filter: blur(0px);
+  transform: translate3d(0, 0, 0) scale(1);
+  pointer-events: auto;
+}
+
+.mp-lyric-line {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.45;
+  will-change: opacity, filter, transform;
+  transition: opacity 0.48s var(--mp-ease-np),
+              filter 0.56s var(--mp-ease-np),
+              transform 0.56s var(--mp-ease-np),
+              color 0.36s var(--mp-ease-np);
+}
+.mp-lyric-line.is-current {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text, #eef1f6);
+  filter: blur(0px);
+  opacity: 1;
+}
+.mp-lyric-line.is-current.is-empty {
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--muted, #6c7587);
+}
+.mp-lyric-line.is-next {
+  font-size: 10.5px;
+  font-weight: 400;
+  color: var(--dim, #9aa3b2);
+  filter: blur(0.45px);
+  opacity: 0.6;
+}
+.mp-lyric-line.is-entering {
+  animation: mp-lyric-morph 0.52s var(--mp-ease-np) both;
+}
+
+@keyframes mp-lyric-morph {
+  from {
+    opacity: 0.15;
+    filter: blur(8px);
+    transform: translate3d(0, 7px, 0) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    filter: blur(0px);
+    transform: translate3d(0, 0, 0) scale(1);
+  }
+}
+
+.mp-lyric-line.is-next.is-entering {
+  animation: mp-lyric-next-morph 0.56s var(--mp-ease-np) both;
+}
+
+@keyframes mp-lyric-next-morph {
+  from {
+    opacity: 0.08;
+    filter: blur(6px);
+    transform: translate3d(0, 6px, 0);
+  }
+  to {
+    opacity: 0.6;
+    filter: blur(0.45px);
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+/* ── Compact Mode (ultra-slim, title/artist/timer stays inside top bar) ── */
+.mp-shell.is-collapsed .mp-main-row {
+  padding: 8px 10px;
+  height: 56px;
+  gap: 6px;
+}
+.mp-shell.is-collapsed .mp-art {
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+}
+.mp-shell.is-collapsed .mp-btn.mp-play {
+  width: 36px;
+  height: 36px;
+  border-radius: 11px;
+}
+.mp-shell.is-collapsed .mp-btn.mp-skip {
+  width: 24px;
+  height: 24px;
+}
+.mp-shell.is-collapsed .mp-btn.mp-mode {
+  width: 22px;
+  height: 22px;
+}
+.mp-shell.is-collapsed .mp-icon-chip {
+  width: 24px;
+  height: 24px;
+}
+.mp-shell.is-collapsed .mp-vol-chip {
+  min-width: 38px;
+  height: 24px;
+  padding: 0 6px 2px;
+  font-size: 10.5px;
+}
+
+/* ── Responsive tightening before clipping ever happens ── */
+@media (max-width: 410px) {
+  .mp-main-row {
+    padding: 8px 10px;
+    gap: 6px;
+  }
+  .mp-side-left {
+    gap: 4px;
+  }
+  .mp-transport {
+    gap: 3px;
+  }
+  .mp-btn.mp-play {
+    width: 38px;
+    height: 38px;
+    border-radius: 12px;
+  }
+  .mp-art {
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+  }
+  .mp-icon-chip {
+    width: 26px;
+    height: 26px;
+  }
+  .mp-vol-chip {
+    min-width: 40px;
+    height: 26px;
+    padding: 0 6px 2px;
+    font-size: 10.5px;
+  }
+}
+
+@media (max-width: 340px) {
+  .mp-art,
+  .mp-btn.mp-mode {
+    display: none;
+  }
+  .mp-side-right {
+    gap: 0;
+  }
+}
+
+/* Light theme surface polish */
+html[data-theme="light"] .mp-shell,
+html[data-theme="minimal-light"] .mp-shell {
+  --mp-surface: #ffffff;
+  --mp-track-bg: rgba(24, 24, 29, 0.04);
+  --mp-chip-bg: rgba(24, 24, 29, 0.05);
+  --mp-chip-hover: rgba(24, 24, 29, 0.09);
+}
+html[data-theme="light"] .mp-top-progress-fill,
+html[data-theme="minimal-light"] .mp-top-progress-fill {
+  background: color-mix(in srgb, var(--accent, #6366f1) 16%, transparent);
+}
+html[data-theme="light"] .mp-lyrics-strip,
+html[data-theme="minimal-light"] .mp-lyrics-strip {
+  background: rgba(24, 24, 29, 0.045);
+}

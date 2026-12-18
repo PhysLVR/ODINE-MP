@@ -1,6 +1,7 @@
 import { store } from '../core/store.js';
 import { bus } from '../core/eventBus.js';
-import { formatTime } from '../core/utils.js';
+import { formatTime, escapeHtml } from '../core/utils.js';
+import { sanitizeImageUrl } from './icons.js';
 import { t } from '../i18n/index.js';
 import { audioEngine } from '../audio/engine.js';
 
@@ -122,12 +123,13 @@ export function initPlayerBar(handlers) {
 
   const npFavBtn = document.getElementById('np-fav-btn');
   const applyTrackDom = (track, isFav) => {
-    const hasCover = Boolean(track?.cover);
+    const safeCover = sanitizeImageUrl(track?.cover);
+    const hasCover = Boolean(safeCover);
     if (pbTitle) pbTitle.textContent = track ? track.title : t('player.noTrack');
     if (pbArtist) pbArtist.textContent = track ? track.artist : t('app.tagline');
     if (pbCover) {
-      pbCover.className = `art ph-${track?.ph || 1}${hasCover ? '' : ' is-empty'}`;
-      pbCover.innerHTML = hasCover ? `<img src="${track.cover}" alt="" decoding="async">` : '';
+      pbCover.className = `art ph-${Number(track?.ph) || 1}${hasCover ? '' : ' is-empty'}`;
+      pbCover.innerHTML = hasCover ? `<img src="${escapeHtml(safeCover)}" alt="" decoding="async">` : '';
     }
     if (pbFav) {
       pbFav.setAttribute('aria-pressed', String(isFav));
@@ -152,16 +154,16 @@ export function initPlayerBar(handlers) {
           ? rawArtist.split(/\s*(?:\/|&|,|feat\.?|ft\.?|×)\s*/i).map((s) => s.trim()).filter(Boolean)
           : [rawArtist];
         const artistHtml = parts
-          .map((name) => `<span class="artist-link np-artist-link" data-np-artist="${name.replace(/"/g, '&quot;')}">${name.replace(/</g, '&lt;')}</span>`)
+          .map((name) => `<span class="artist-link np-artist-link" data-np-artist="${escapeHtml(name)}">${escapeHtml(name)}</span>`)
           .join(', ');
-        npSub.innerHTML = `${artistHtml}${track.album ? ` · ${track.album.replace(/</g, '&lt;')}` : ''}`;
+        npSub.innerHTML = `${artistHtml}${track.album ? ` · ${escapeHtml(track.album)}` : ''}`;
       } else {
         npSub.textContent = '';
       }
     }
     if (npCover) {
-      npCover.className = `art ph-${track?.ph || 1} np-cover${hasCover ? '' : ' is-empty'}`;
-      npCover.innerHTML = hasCover ? `<img src="${track.cover}" alt="" decoding="sync">` : getEmptyCoverMarkup(track);
+      npCover.className = `art ph-${Number(track?.ph) || 1} np-cover${hasCover ? '' : ' is-empty'}`;
+      npCover.innerHTML = hasCover ? `<img src="${escapeHtml(safeCover)}" alt="" decoding="sync">` : getEmptyCoverMarkup(track);
     }
     if (npFile) {
       npFile.textContent = track
@@ -174,8 +176,8 @@ export function initPlayerBar(handlers) {
     bgTimer = setTimeout(() => {
       bgTimer = null;
       if (npBg) {
-        npBg.className = `np-bg ph-${track?.ph || 1}`;
-        npBg.style.backgroundImage = track?.cover ? `url("${track.cover}")` : '';
+        npBg.className = `np-bg ph-${Number(track?.ph) || 1}`;
+        npBg.style.backgroundImage = safeCover ? `url("${safeCover.replace(/["\\]/g, '')}")` : '';
       }
     }, 90);
 
@@ -189,11 +191,15 @@ export function initPlayerBar(handlers) {
             title: track.title || '',
             artist: track.artist || '',
             album: track.album || '',
-            artwork: track.cover ? [{ src: track.cover, sizes: '512x512' }] : []
+            artwork: safeCover ? [{ src: safeCover, sizes: '512x512' }] : []
           });
           navigator.mediaSession.playbackState = store.get('isPlaying') ? 'playing' : 'paused';
         } catch { /* unsupported */ }
       }, 120);
+    }
+    const announcer = document.getElementById('aria-announcer');
+    if (announcer && track) {
+      announcer.textContent = `${track.title || ''} — ${track.artist || ''}`;
     }
   };
 
@@ -357,6 +363,7 @@ export function initPlayerBar(handlers) {
   let lastDurStr = '';
   let lastPosSyncAt = 0;
 
+  const pbMobFill = document.getElementById('pb-mobile-progress-fill');
   const updateProgress = (currentTime, duration) => {
     const useFa = store.get('settings').lang === 'fa' && store.get('settings').persianDigits;
     const ratio = duration > 0 ? Math.max(0, Math.min(1, currentTime / duration)) : 0;
@@ -364,6 +371,7 @@ export function initPlayerBar(handlers) {
 
     // GPU-composited progress bars (zero layout reflow)
     if (pbFill) pbFill.style.transform = `scaleX(${ratio})`;
+    if (pbMobFill) pbMobFill.style.transform = `scaleX(${ratio})`;
     if (pbThumb) pbThumb.style.left = `${pct}%`;
     if (npFill) npFill.style.transform = `scaleX(${ratio})`;
     if (npThumb) npThumb.style.left = `${pct}%`;
@@ -389,7 +397,7 @@ export function initPlayerBar(handlers) {
       try {
         navigator.mediaSession.setPositionState({
           duration: Math.max(0, duration),
-          playbackRate: 1,
+          playbackRate: audioEngine.getPlaybackRate() || 1,
           position: Math.max(0, Math.min(duration, currentTime))
         });
       } catch { /* unsupported */ }

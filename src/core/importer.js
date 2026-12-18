@@ -165,30 +165,40 @@ async function readEntryFiles(entry, prefix = '') {
 export async function collectDroppedEntries(dataTransfer, signal = null) {
   const entries = [];
   const items = dataTransfer?.items ? Array.from(dataTransfer.items) : [];
+  const fallbackFilesSnapshot = Array.from(dataTransfer?.files || []);
 
+  // Capture ALL sync handles/entries BEFORE any await so the browser doesn't clear DataTransferItemList!
   const hasHandles = items.some((it) => typeof it.getAsFileSystemHandle === 'function');
   if (hasHandles) {
+    const handlePromises = [];
+    const fallbacks = [];
     for (const item of items) {
-      if (signal?.aborted) break;
       if (item.kind !== 'file') continue;
-      try {
-        const handle = await item.getAsFileSystemHandle();
-        if (!handle) continue;
-        if (handle.kind === 'directory') {
-          for await (const rec of walkDirectoryHandle(handle, handle.name, signal)) {
-            entries.push(rec);
+      fallbacks.push(item.getAsFile?.() || null);
+      handlePromises.push(item.getAsFileSystemHandle().catch(() => null));
+    }
+    const handles = await Promise.all(handlePromises);
+    for (let i = 0; i < handles.length; i++) {
+      if (signal?.aborted) break;
+      const handle = handles[i];
+      if (handle) {
+        try {
+          if (handle.kind === 'directory') {
+            for await (const rec of walkDirectoryHandle(handle, handle.name, signal)) {
+              entries.push(rec);
+            }
+          } else if (handle.kind === 'file') {
+            const file = await handle.getFile();
+            if (isAudioFile(file) || isLrcFile(file)) {
+              entries.push({ file, handle, relPath: file.name });
+            }
           }
-        } else if (handle.kind === 'file') {
-          const file = await handle.getFile();
-          if (isAudioFile(file) || isLrcFile(file)) {
-            entries.push({ file, handle, relPath: file.name });
-          }
-        }
-      } catch {
-        const fallbackFile = item.getAsFile?.();
-        if (fallbackFile && (isAudioFile(fallbackFile) || isLrcFile(fallbackFile))) {
-          entries.push({ file: fallbackFile, handle: null, relPath: fallbackFile.name });
-        }
+          continue;
+        } catch { /* fall through to fallback file */ }
+      }
+      const fallbackFile = fallbacks[i];
+      if (fallbackFile && (isAudioFile(fallbackFile) || isLrcFile(fallbackFile))) {
+        entries.push({ file: fallbackFile, handle: null, relPath: fallbackFile.name });
       }
     }
     if (entries.length) return entries;
@@ -196,19 +206,16 @@ export async function collectDroppedEntries(dataTransfer, signal = null) {
 
   const hasWebkit = items.some((it) => typeof it.webkitGetAsEntry === 'function');
   if (hasWebkit) {
-    for (const item of items) {
+    const webkitEntries = items.map((it) => it.webkitGetAsEntry?.() || null).filter(Boolean);
+    for (const entry of webkitEntries) {
       if (signal?.aborted) break;
-      const entry = item.webkitGetAsEntry();
-      if (entry) {
-        const found = await readEntryFiles(entry);
-        entries.push(...found);
-      }
+      const found = await readEntryFiles(entry);
+      entries.push(...found);
     }
     if (entries.length) return entries;
   }
 
-  const files = Array.from(dataTransfer?.files || []);
-  for (const file of files) {
+  for (const file of fallbackFilesSnapshot) {
     if (isAudioFile(file) || isLrcFile(file)) {
       entries.push({ file, handle: null, relPath: file.webkitRelativePath || file.name });
     }
@@ -247,30 +254,28 @@ function buildDedupIndex(existingTracks) {
   return { fileKeys, titleArtistKeys, baseNameKeys };
 }
 
-function isDuplicateTrack(dedup, { fileKey, baseName, title, artist }) {
+function isDuplicateTrack(dedup, { fileKey, title, artist, album }) {
   if (fileKey && dedup.fileKeys.has(fileKey.toLowerCase())) return true;
-  const normBase = normalizeText(baseName || '');
   const normTitle = normalizeText(title || '');
   const normArtist = normalizeText(artist || '');
+  const normAlbum = normalizeText(album || '');
 
-  if (normTitle && dedup.titleArtistKeys.has(`${normTitle}::${normArtist}`)) return true;
-  if (normBase && dedup.titleArtistKeys.has(`${normBase}::${normArtist}`)) return true;
-  if (normBase && dedup.baseNameKeys.has(normBase)) return true;
-  if (normTitle && !normArtist && dedup.baseNameKeys.has(normTitle)) return true;
+  if (normTitle && normArtist && normArtist !== 'unknown artist') {
+    const key = normAlbum ? `${normTitle}::${normArtist}::${normAlbum}` : `${normTitle}::${normArtist}`;
+    if (dedup.titleArtistKeys.has(key)) return true;
+  }
   return false;
 }
 
-function registerTrackInDedup(dedup, { fileKey, baseName, title, artist }) {
+function registerTrackInDedup(dedup, { fileKey, title, artist, album }) {
   if (fileKey) dedup.fileKeys.add(fileKey.toLowerCase());
-  const normBase = normalizeText(baseName || '');
   const normTitle = normalizeText(title || '');
   const normArtist = normalizeText(artist || '');
-  if (normTitle) dedup.titleArtistKeys.add(`${normTitle}::${normArtist}`);
-  if (normBase) baseNameKeysAdd(dedup, normBase);
-}
-
-function baseNameKeysAdd(dedup, normBase) {
-  if (normBase) dedup.baseNameKeys.add(normBase);
+  const normAlbum = normalizeText(album || '');
+  if (normTitle && normArtist && normArtist !== 'unknown artist') {
+    const key = normAlbum ? `${normTitle}::${normArtist}::${normAlbum}` : `${normTitle}::${normArtist}`;
+    dedup.titleArtistKeys.add(key);
+  }
 }
 
 async function processSingleAudio(entry, lrcByBase) {
@@ -316,6 +321,7 @@ async function processSingleAudio(entry, lrcByBase) {
     id,
     title,
     artist,
+    albumArtist: tags.albumArtist || '',
     album: tags.album || '',
     year: tags.year || '',
     duration: Number.isFinite(tags.duration) ? tags.duration : 0, // populated lazily on play if 0
@@ -326,6 +332,7 @@ async function processSingleAudio(entry, lrcByBase) {
     cover: tags.cover || null,
     ph: hashToPlaceholder(title),
     lyricFormat: parsedLyrics?.format || null,
+    lyricSource: lyricSource || null,
     fileName: file.name,
     fileSize: file.size || 0,
     fileKey,
@@ -385,13 +392,12 @@ export async function streamImportEntries(entries, {
   // Build full dedup index (includes legacy tracks without fileKey)
   const dedup = buildDedupIndex(existingTracks);
 
-  // Fast first-pass filter by fileKey + baseName
+  // Fast first-pass filter by exact fileKey only (name::size) so same-named tracks from different albums aren't dropped
   const candidates = [];
   let skipped = 0;
   for (const entry of audioEntries) {
     const fileKey = `${entry.file.name.toLowerCase()}::${entry.file.size || 0}`;
-    const baseName = stripExtension(entry.file.name);
-    if (dedup.fileKeys.has(fileKey) || dedup.baseNameKeys.has(normalizeText(baseName))) {
+    if (dedup.fileKeys.has(fileKey)) {
       skipped++;
       continue;
     }
@@ -619,9 +625,19 @@ async function writeTaggedBlobToHandleOrDownload(track, taggedBlob, { onBeforeWr
       if (perm === 'granted') {
         if (typeof onBeforeWrite === 'function') await onBeforeWrite();
         try {
+          if (!taggedBlob || taggedBlob.size === 0) {
+            throw new Error('empty-blob');
+          }
           const writable = await handle.createWritable({ keepExistingData: false });
-          await writable.write(taggedBlob);
-          await writable.close();
+          try {
+            await writable.write(taggedBlob);
+            await writable.close();
+          } catch (writeErr) {
+            if (typeof writable.abort === 'function') {
+              await writable.abort().catch(() => {});
+            }
+            throw writeErr;
+          }
           try {
             const fresh = await handle.getFile();
             rememberHandleBlob(track.id, fresh);

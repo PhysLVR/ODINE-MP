@@ -26,8 +26,10 @@ import { initNowPlaying } from './ui/nowPlaying.js';
 import { initLyricsStudio } from './ui/lyricsStudio.js';
 import { initAudioLab } from './ui/audioDrawer.js';
 import { initSettingsModal } from './ui/settingsModal.js';
+import { initMiniPlayer } from './ui/miniPlayer.js';
 import { initCustomSelects, refreshCustomSelectLabels } from './ui/customSelect.js';
 import { showToast } from './ui/toast.js';
+import { showPromptModal, showConfirmModal, showShortcutsSheet } from './ui/a11y.js';
 import { loadArtistPhotoCache } from './core/artistPhotos.js';
 
 /**
@@ -370,8 +372,17 @@ async function embedCurrentLyrics() {
     } else {
       showToast(res.reason ? `${t('studio.embedSuccess')} (${res.reason})` : t('studio.embedSuccess'));
     }
-  } catch {
-    showToast(t('studio.embedNotMp3'));
+  } catch (err) {
+    const msg = String(err?.message || err?.name || '');
+    if (msg === 'not-mp3') {
+      showToast(t('studio.embedNotMp3'));
+    } else if (msg === 'permission-denied' || msg === 'NotAllowedError') {
+      showToast('دسترسی نوشتن روی فایل صوتی مجاز نیست (مجوز فایل را بررسی کنید)');
+    } else if (msg === 'no-blob') {
+      showToast('فایل صوتی در دسترس نیست؛ لطفاً دوباره پوشه را انتخاب کنید');
+    } else {
+      showToast(`${t('studio.embedNotMp3')} (${msg || 'error'})`);
+    }
   }
 }
 
@@ -432,12 +443,31 @@ async function commitTrackLoad(track, trackId, autoplay, reqId) {
   }
   if (!blob || reqId !== playRequestId) return;
 
-  const fadeMs = audioEngine.getSmartFadeMs(store.get('settings').crossfade);
+  const { fadeOutMs, fadeInMs } = audioEngine.getSmartFadeMs(store.get('settings').crossfade);
   await audioEngine.transitionToBlob(blob, {
     autoplay,
-    fadeOutMs: fadeMs > 0 ? Math.round(fadeMs * 0.55) : 100,
-    fadeInMs: fadeMs > 0 ? fadeMs : 200
+    fadeOutMs,
+    fadeInMs
   });
+}
+
+let activePlayTrackId = null;
+let activePlayStartTime = 0;
+let activePlayCounted = false;
+let activePlayElapsedSec = 0;
+
+function recordPlayCount(trackId, elapsedSec) {
+  if (!trackId) return;
+  const counts = { ...(store.get('playCounts') || {}) };
+  counts[trackId] = (counts[trackId] || 0) + 1;
+  store.set('playCounts', counts);
+  const hist = [
+    ...(store.get('playHistory') || []),
+    { trackId, ts: Date.now(), duration: Math.max(0, Math.round(elapsedSec)) }
+  ].slice(-1000);
+  store.set('playHistory', hist);
+  db.setMeta('playCounts', counts);
+  db.setMeta('playHistory', hist);
 }
 
 async function playTrack(trackId, autoplay = true) {
@@ -454,6 +484,12 @@ async function playTrack(trackId, autoplay = true) {
     pendingLoadTimer = null;
   }
 
+  // Reset per-track play threshold tracker
+  activePlayTrackId = trackId;
+  activePlayCounted = false;
+  activePlayElapsedSec = 0;
+  activePlayStartTime = autoplay ? Date.now() : 0;
+
   // 1. Update UI state SYNCHRONOUSLY (0ms latency — feels like swiping pre-loaded cards!)
   store.set('activeLyricIndex', -1);
   store.set('currentTrackId', trackId);
@@ -466,20 +502,13 @@ async function playTrack(trackId, autoplay = true) {
     store.set('queue', [...q, trackId]);
   }
 
-  // Update recent & playHistory in memory; debounce IndexedDB write
+  // Update recent list in memory; debounce IndexedDB write
   const recents = [trackId, ...store.get('recentIds').filter((id) => id !== trackId)].slice(0, 12);
   store.set('recentIds', recents);
-  const counts = { ...(store.get('playCounts') || {}) };
-  counts[trackId] = (counts[trackId] || 0) + 1;
-  store.set('playCounts', counts);
-  const hist = [...(store.get('playHistory') || []), { trackId, ts: Date.now(), duration: track.duration || 0 }].slice(-1000);
-  store.set('playHistory', hist);
   if (recentSaveTimer) clearTimeout(recentSaveTimer);
   recentSaveTimer = setTimeout(() => {
     recentSaveTimer = null;
     db.setMeta('recentIds', recents);
-    db.setMeta('playCounts', counts);
-    db.setMeta('playHistory', hist);
   }, 500);
 
   // 2. Normal single click -> load immediately (0ms). Rapid burst -> coalesce 90ms so audio/IDB never thrashes!
@@ -494,7 +523,8 @@ async function playTrack(trackId, autoplay = true) {
 }
 
 async function togglePlay() {
-  if (!store.get('currentTrackId')) {
+  const curId = store.get('currentTrackId');
+  if (!curId) {
     const first = store.get('queue')[0] || store.get('tracks')[0]?.id;
     if (first) await playTrack(first, true);
     else await loadAndPlayDemo();
@@ -503,8 +533,39 @@ async function togglePlay() {
   if (store.get('isPlaying')) {
     audioEngine.pause();
   } else {
+    // If restored track has no loaded src yet (e.g. needs user gesture for requestPermission), load it now
+    if (!audioEngine.audio.src || audioEngine.audio.readyState === 0) {
+      const tr = store.get('tracks').find((x) => x.id === curId);
+      let blob = await resolveTrackBlob(curId, memoryBlobs).catch(() => null);
+      if (!blob && tr?.isDemo) {
+        blob = createDemoTrackBlob();
+        memoryBlobs.set(curId, blob);
+      }
+      if (blob) {
+        const savedTime = store.get('currentTime') || 0;
+        audioEngine.loadBlob(blob);
+        if (savedTime > 0 && tr?.duration && savedTime < tr.duration - 1) {
+          audioEngine.audio.addEventListener('loadedmetadata', () => {
+            try { audioEngine.audio.currentTime = savedTime; } catch { /* ignore */ }
+          }, { once: true });
+        }
+      } else {
+        showToast(t('toasts.filePermissionNeeded') || 'دسترسی به فایل صوتی مجاز نیست');
+        return;
+      }
+    }
     await audioEngine.play().catch(() => {});
   }
+}
+
+// Forward-only shuffle history: Next randomizes forward, Prev walks back through played tracks
+// Persists until Shuffle is toggled off/on again.
+let shuffleHistory = [];
+let shuffleCursor = -1;
+
+function resetShuffleHistory(seedTrackId = null) {
+  shuffleHistory = seedTrackId ? [seedTrackId] : [];
+  shuffleCursor = shuffleHistory.length - 1;
 }
 
 function nextTrack(auto = false) {
@@ -522,9 +583,33 @@ function nextTrack(auto = false) {
 
   let idx = q.indexOf(curId);
   if (shuffle && q.length > 1) {
-    let nextIdx = idx;
-    while (nextIdx === idx) nextIdx = Math.floor(Math.random() * q.length);
-    playTrack(q[nextIdx], true);
+    if (shuffleCursor < 0 && curId) {
+      resetShuffleHistory(curId);
+    }
+
+    // If user previously stepped backward, replay forward along the exact same history
+    while (shuffleCursor < shuffleHistory.length - 1) {
+      shuffleCursor++;
+      const candidateId = shuffleHistory[shuffleCursor];
+      if (q.includes(candidateId) && candidateId !== curId) {
+        bus.emit('track:switch-dir', { dir: 1 });
+        playTrack(candidateId, true);
+        return;
+      }
+    }
+
+    // At the tip of history: pick a random unplayed track in this shuffle session
+    const seen = new Set(shuffleHistory);
+    let pool = q.filter((id) => id !== curId && !seen.has(id));
+    if (!pool.length) {
+      // Every track in the queue has been played; fall back to any other track
+      pool = q.filter((id) => id !== curId);
+    }
+    const nextId = pool[Math.floor(Math.random() * pool.length)];
+    shuffleHistory.push(nextId);
+    shuffleCursor = shuffleHistory.length - 1;
+    bus.emit('track:switch-dir', { dir: 1 });
+    playTrack(nextId, true);
     return;
   }
 
@@ -544,14 +629,37 @@ function prevTrack() {
   }
   const q = store.get('queue');
   if (!q.length) return;
-  let idx = q.indexOf(store.get('currentTrackId'));
+  const shuffle = store.get('shuffle');
+  const curId = store.get('currentTrackId');
+
+  if (shuffle) {
+    if (shuffleCursor < 0 && curId) {
+      resetShuffleHistory(curId);
+    }
+    while (shuffleCursor > 0) {
+      shuffleCursor--;
+      const prevId = shuffleHistory[shuffleCursor];
+      if (q.includes(prevId)) {
+        bus.emit('track:switch-dir', { dir: -1 });
+        playTrack(prevId, true);
+        return;
+      }
+    }
+    // Already at the beginning of shuffle history
+    audioEngine.seek(0);
+    return;
+  }
+
+  let idx = q.indexOf(curId);
   idx = idx <= 0 ? q.length - 1 : idx - 1;
   bus.emit('track:switch-dir', { dir: -1 });
   playTrack(q[idx], true);
 }
 
 function toggleShuffle() {
-  store.set('shuffle', !store.get('shuffle'));
+  const next = !store.get('shuffle');
+  store.set('shuffle', next);
+  resetShuffleHistory(next ? store.get('currentTrackId') : null);
 }
 
 function cycleRepeat() {
@@ -671,6 +779,7 @@ async function boot() {
 
   // 5. Initialize UI Modules
   const settingsModal = initSettingsModal();
+  const miniPlayer = initMiniPlayer(handlers);
   const nowPlaying = initNowPlaying();
   const lyricsStudio = initLyricsStudio(handlers);
   const audioLab = initAudioLab();
@@ -793,7 +902,12 @@ async function boot() {
     const all = store.get('tracks').filter((tr) => !tr.isDemo);
     const skipInst = isSwitchOn(batchSkipInstEl, true);
     if (mode === 'embed') {
-      return all.filter((tr) => (tr.format || '').toUpperCase() === 'MP3' && (tr.lyricFormat === 'synced' || tr.lyricFormat === 'enhanced'));
+      return all.filter((tr) =>
+        (tr.format || '').toUpperCase() === 'MP3' &&
+        (tr.lyricFormat === 'synced' || tr.lyricFormat === 'enhanced') &&
+        tr.lyricSource !== 'embedded-sylt' &&
+        tr.lyricSource !== 'embedded-uslt'
+      );
     }
     return all.filter((tr) => !tr.lyricFormat && (!skipInst || !tr.isInstrumental));
   };
@@ -951,7 +1065,8 @@ async function boot() {
           else {
             const parsed = parseLyrics(rec.raw, rec.source);
             const lrc = serializeToLrc(parsed.lines, { title: tr.title, artist: tr.artist, album: tr.album });
-            await embedLyricsIntoTrackFile(tr, lrc, parsed.lines, 'eng', memoryBlobs, {});
+            const embedLang = store.get('settings')?.lang === 'fa' ? 'fas' : 'eng';
+            await embedLyricsIntoTrackFile(tr, lrc, parsed.lines, embedLang, memoryBlobs, {});
             ok++; appendBatchLog(`✓ ${tr.title}`, 'ok');
           }
         }
@@ -1009,7 +1124,10 @@ async function boot() {
   });
   document.querySelectorAll('[data-action="new-playlist"]').forEach((el) => {
     el.addEventListener('click', async () => {
-      const name = prompt(t('prompts.newPlaylist'), t('prompts.defaultPlaylist'));
+      const name = await showPromptModal({
+        title: t('prompts.newPlaylist'),
+        defaultValue: t('prompts.defaultPlaylist')
+      });
       if (!name || !name.trim()) return;
       const pl = {
         id: generateId('pl'),
@@ -1021,6 +1139,45 @@ async function boot() {
       store.set('playlists', [...store.get('playlists'), pl]);
       showToast(t('toasts.playlistCreated', { name: pl.name }));
     });
+  });
+
+  // Global delegation for Playlist CRUD (Rename / Delete)
+  document.addEventListener('click', async (e) => {
+    const renameBtn = e.target.closest('[data-action="rename-playlist"]');
+    if (renameBtn) {
+      const plId = renameBtn.dataset.plId;
+      const pls = store.get('playlists');
+      const target = pls.find((p) => p.id === plId);
+      if (!target) return;
+      const nextName = await showPromptModal({
+        title: 'تغییر نام پلی‌لیست',
+        defaultValue: target.name
+      });
+      if (!nextName || !nextName.trim()) return;
+      const updated = { ...target, name: nextName.trim() };
+      await db.savePlaylist(updated);
+      store.set('playlists', pls.map((p) => (p.id === plId ? updated : p)));
+      return;
+    }
+
+    const delBtn = e.target.closest('[data-action="delete-playlist"]');
+    if (delBtn) {
+      const plId = delBtn.dataset.plId;
+      const pls = store.get('playlists');
+      const target = pls.find((p) => p.id === plId);
+      if (!target) return;
+      const confirmed = await showConfirmModal({
+        title: 'حذف پلی‌لیست',
+        message: `آیا از حذف «${target.name}» مطمئن هستید؟`,
+        okText: 'حذف',
+        danger: true
+      });
+      if (!confirmed) return;
+      await db.deletePlaylist?.(plId);
+      store.set('playlists', pls.filter((p) => p.id !== plId));
+      store.set('activePlaylistId', null);
+      renderViews();
+    }
   });
 
   // Sort select & List/Collage view mode toggle
@@ -1073,9 +1230,33 @@ async function boot() {
   });
 
   // Audio playback events -> store
-  bus.on('audio:play', () => store.set('isPlaying', true));
-  bus.on('audio:pause', () => store.set('isPlaying', false));
-  bus.on('audio:ended', () => nextTrack(true));
+  bus.on('audio:play', () => {
+    store.set('isPlaying', true);
+    if (!activePlayStartTime) activePlayStartTime = Date.now();
+  });
+  bus.on('audio:pause', () => {
+    store.set('isPlaying', false);
+    if (activePlayStartTime) {
+      activePlayElapsedSec += Math.max(0, (Date.now() - activePlayStartTime) / 1000);
+      activePlayStartTime = 0;
+    }
+  });
+  bus.on('audio:error', () => {
+    store.set('isPlaying', false);
+    activePlayStartTime = 0;
+    showToast(t('toasts.audioError') || 'خطا در پخش یا رمزگشایی فایل صوتی');
+  });
+  bus.on('audio:ended', () => {
+    if (activePlayTrackId && activePlayStartTime) {
+      activePlayElapsedSec += Math.max(0, (Date.now() - activePlayStartTime) / 1000);
+      activePlayStartTime = 0;
+      if (!activePlayCounted && activePlayElapsedSec >= 3) {
+        activePlayCounted = true;
+        recordPlayCount(activePlayTrackId, activePlayElapsedSec);
+      }
+    }
+    nextTrack(true);
+  });
   bus.on('audio:loaded', ({ duration }) => {
     const curId = store.get('currentTrackId');
     if (!curId || !Number.isFinite(duration) || duration <= 0) return;
@@ -1100,6 +1281,15 @@ async function boot() {
   const openTrackCtxMenu = (trackId, clientX, clientY) => {
     if (!ctxMenu) return;
     const isFav = store.get('favorites').has(trackId);
+    const pls = store.get('playlists') || [];
+    const plItemsHtml = pls.length
+      ? `<div class="ctx-sep"></div>` + pls.slice(0, 6).map((pl) => `
+        <button class="ctx-item" type="button" data-ctx="add-pl" data-pl-id="${String(pl.id).replace(/"/g, '&quot;')}">
+          <svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>
+          <span>افزودن به: ${String(pl.name).replace(/</g, '&lt;')}</span>
+        </button>
+      `).join('')
+      : '';
     ctxMenu.innerHTML = `
       <button class="ctx-item" type="button" data-ctx="play">
         <svg class="icon" aria-hidden="true"><use href="#i-play"/></svg>
@@ -1117,6 +1307,7 @@ async function boot() {
         <svg class="icon" aria-hidden="true"><use href="#i-lyrics"/></svg>
         <span>${t('table.editLyrics')}</span>
       </button>
+      ${plItemsHtml}
       <div class="ctx-sep"></div>
       <button class="ctx-item danger" type="button" data-ctx="remove">
         <svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg>
@@ -1139,6 +1330,7 @@ async function boot() {
     if (!item) return;
     const trackId = ctxMenu.dataset.trackId;
     const action = item.dataset.ctx;
+    const plId = item.dataset.plId;
     closeCtxMenu();
     if (!trackId) return;
 
@@ -1154,6 +1346,15 @@ async function boot() {
       await toggleFavorite(trackId);
     } else if (action === 'lyrics') {
       lyricsStudio.open(trackId);
+    } else if (action === 'add-pl' && plId) {
+      const pls = store.get('playlists') || [];
+      const target = pls.find((p) => p.id === plId);
+      if (target && !target.trackIds.includes(trackId)) {
+        const updated = { ...target, trackIds: [...target.trackIds, trackId] };
+        await db.savePlaylist(updated);
+        store.set('playlists', pls.map((p) => (p.id === plId ? updated : p)));
+        showToast(`به «${target.name}» اضافه شد`);
+      }
     } else if (action === 'remove') {
       await db.deleteTrack(trackId);
       memoryBlobs.delete(trackId);
@@ -1207,7 +1408,13 @@ async function boot() {
       return;
     }
 
-    if (isTyping || lyricsStudio.isOpen()) return;
+    if (
+      isTyping ||
+      lyricsStudio.isOpen() ||
+      settingsModal.isOpen() ||
+      audioLab.isOpen() ||
+      batchModal?.classList.contains('open')
+    ) return;
 
     if (e.code === 'Space') {
       e.preventDefault();
@@ -1215,6 +1422,9 @@ async function boot() {
     } else if (e.code === 'KeyB' && !e.ctrlKey && !e.metaKey && !e.altKey) {
       e.preventDefault();
       toggleSidebar();
+    } else if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      showShortcutsSheet();
     } else if (e.key === 'ArrowRight') {
       audioEngine.seek((store.get('currentTime') || 0) + 5);
     } else if (e.key === 'ArrowLeft') {
@@ -1299,6 +1509,23 @@ async function boot() {
     if (skel) setTimeout(() => skel.remove(), 340);
   });
 
+  // Restore persisted audio control state (volume, muted, shuffle, repeat)
+  if (Number.isFinite(playbackState?.volume)) {
+    const vol = Math.max(0, Math.min(1, playbackState.volume));
+    store.set('volume', vol);
+    audioEngine.setVolume(vol);
+  }
+  if (typeof playbackState?.muted === 'boolean') {
+    store.set('muted', playbackState.muted);
+    audioEngine.setMuted(playbackState.muted);
+  }
+  if (typeof playbackState?.shuffle === 'boolean') {
+    store.set('shuffle', playbackState.shuffle);
+  }
+  if (playbackState?.repeat === 'off' || playbackState?.repeat === 'all' || playbackState?.repeat === 'one') {
+    store.set('repeat', playbackState.repeat);
+  }
+
   // Persist playback state & position smoothly (throttled + on tab close)
   let lastSavedPosMs = 0;
   const persistPlaybackState = () => {
@@ -1307,11 +1534,25 @@ async function boot() {
     db.setMeta('playbackState', {
       trackId,
       currentTime: store.get('currentTime') || 0,
-      queue: store.get('queue') || []
+      queue: store.get('queue') || [],
+      volume: store.get('volume'),
+      muted: Boolean(store.get('muted')),
+      shuffle: Boolean(store.get('shuffle')),
+      repeat: store.get('repeat') || 'off'
     }).catch(() => {});
   };
   bus.on('audio:timeupdate', () => {
     const now = Date.now();
+    // Standard play count threshold: count once after 10s (or 50% of short track)
+    if (activePlayTrackId && !activePlayCounted && activePlayStartTime) {
+      const elapsed = activePlayElapsedSec + Math.max(0, (now - activePlayStartTime) / 1000);
+      const dur = store.get('duration') || 0;
+      const threshold = dur > 0 ? Math.min(10, dur * 0.5) : 10;
+      if (elapsed >= threshold) {
+        activePlayCounted = true;
+        recordPlayCount(activePlayTrackId, elapsed);
+      }
+    }
     if (now - lastSavedPosMs > 2000) {
       lastSavedPosMs = now;
       persistPlaybackState();
@@ -1319,6 +1560,10 @@ async function boot() {
   });
   bus.on('state:currentTrackId', persistPlaybackState);
   bus.on('state:queue', persistPlaybackState);
+  bus.on('state:volume', persistPlaybackState);
+  bus.on('state:muted', persistPlaybackState);
+  bus.on('state:shuffle', persistPlaybackState);
+  bus.on('state:repeat', persistPlaybackState);
   window.addEventListener('beforeunload', persistPlaybackState);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') persistPlaybackState();

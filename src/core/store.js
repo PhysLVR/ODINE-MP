@@ -9,6 +9,7 @@ const initialState = {
   view: 'home',              // home | songs | albums | artists | playlists | favorites
   activePlaylistId: null,
   activeArtistName: null,
+  activeAlbumName: null,
   activeFolder: null,
   panel: null,               // null | 'lyrics' | 'queue'
   searchQuery: '',
@@ -67,7 +68,14 @@ const initialState = {
     visualizerStyle: 'halo',     // halo | bars | rings | wave
     splitArtists: true,          // split / & feat. into individual artist pages
     wallpaper: 'none',
-    songsViewMode: 'list'        // list | collage
+    songsViewMode: 'list',       // list | collage
+    miniPlayerButtons: {
+      collapse: true,
+      lyrics: true,
+      volume: true,
+      shuffle: true,
+      repeat: true
+    }
   }
 };
 
@@ -88,6 +96,7 @@ export const store = {
     try {
       localStorage.setItem('odine_settings', JSON.stringify(this.state.settings));
     } catch { /* ignore quota */ }
+    bus.emit('state:settings', this.state.settings);
     bus.emit('settings:changed', this.state.settings);
   },
 

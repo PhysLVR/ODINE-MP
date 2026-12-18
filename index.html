@@ -117,6 +117,7 @@
   <link rel="stylesheet" href="./styles/layout.css">
   <link rel="stylesheet" href="./styles/components.css">
   <link rel="stylesheet" href="./styles/views.css">
+  <link rel="stylesheet" href="./styles/miniPlayer.css">
 </head>
 <body>
 
@@ -517,6 +518,8 @@
 
   <!-- Bottom Player Bar -->
   <footer class="player-bar" data-region="player-bar">
+    <div class="pb-mobile-progress" aria-hidden="true"><div class="pb-mobile-progress-fill" id="pb-mobile-progress-fill"></div></div>
+    <div id="aria-announcer" class="sr-only" aria-live="polite" aria-atomic="true"></div>
     <div class="pb-left">
       <button class="pb-now-trigger" type="button" data-action="open-nowplaying" data-i18n-aria="player.nowPlaying" aria-label="Now Playing">
         <span class="pb-cover">
@@ -575,6 +578,9 @@
       </button>
       <button class="icon-btn" type="button" data-action="toggle-panel" data-panel="queue" aria-pressed="false" data-i18n-aria="player.queue" aria-label="Queue">
         <svg class="icon i-16" aria-hidden="true"><use href="#i-queue"/></svg>
+      </button>
+      <button class="icon-btn" type="button" data-action="open-mini-player" aria-label="Mini Player" title="مینی‌پلیر شناور">
+        <svg class="icon i-16" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="12" y="12" width="7" height="5" rx="1"/></svg>
       </button>
       <button class="icon-btn" type="button" data-action="open-nowplaying" data-i18n-aria="player.nowPlaying" aria-label="Now Playing">
         <svg class="icon i-16" aria-hidden="true"><use href="#i-expand"/></svg>
@@ -1097,8 +1103,44 @@
               <svg class="icon" aria-hidden="true"><use href="#i-chev-down"/></svg>
             </span>
           </div>
+          <div class="set-row">
+            <span class="set-name" data-i18n="settings.reduceMotion">کاهش انیمیشن‌ها</span>
+            <button class="switch" id="set-motion" type="button" role="switch" aria-checked="false"></button>
+          </div>
+          <button class="set-row set-nav-row" type="button" data-set-goto="appearance-visuals">
+            <div class="set-nav-meta">
+              <span class="set-name" data-i18n="settings.visualsTitle">Cover &amp; Visualizer Style</span>
+              <p class="set-desc" data-i18n="settings.visualsDesc">Choose default artwork for missing covers and visualizer mode</p>
+            </div>
+            <span class="set-nav-end">
+              <svg class="icon i-16 set-nav-chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
+            </span>
+          </button>
+          <button class="set-row set-nav-row" type="button" data-set-goto="appearance-wallpaper">
+            <div class="set-nav-meta">
+              <span class="set-name" data-i18n="settings.wallpaperTitle">Background wallpaper</span>
+              <p class="set-desc" data-i18n="settings.wallpaperDesc">Choose a geometric pattern, live Canvas scene, or custom image</p>
+            </div>
+            <span class="set-nav-end">
+              <span class="set-nav-val" id="set-wall-current"></span>
+              <svg class="icon i-16 set-nav-chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
+            </span>
+          </button>
+        </section>
+
+        <section class="set-pane set-subpane" data-set-pane="appearance-visuals">
+          <div class="set-sub-head">
+            <button class="set-back-btn" type="button" data-set-back="appearance">
+              <svg class="icon i-16 set-back-chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
+              <span data-i18n="settings.appearance">Appearance</span>
+            </button>
+          </div>
+          <div class="set-pane-head">
+            <h3 class="set-pane-title" data-i18n="settings.visualsTitle">Cover &amp; Visualizer Style</h3>
+            <p class="set-desc" data-i18n="settings.visualsDesc">Choose default artwork for missing covers and visualizer mode</p>
+          </div>
           <div class="set-row set-row-stack">
-            <span class="set-name" data-i18n="settings.emptyCover">طرح بدون کاور</span>
+            <span class="set-name" data-i18n="settings.emptyCover">Empty cover style</span>
             <div class="preview-card-grid" id="set-empty-cover-grid" role="radiogroup" aria-label="Empty cover style">
               <button class="preview-card" type="button" data-cover-style="aurora"><span class="preview-thumb"><span class="pv-cov-aurora"></span></span><span class="preview-card-lbl">Aurora</span></button>
               <button class="preview-card" type="button" data-cover-style="vinyl"><span class="preview-thumb"><span class="pv-cov-vinyl"></span></span><span class="preview-card-lbl">Vinyl</span></button>
@@ -1115,20 +1157,6 @@
               <button class="preview-card" type="button" data-viz-style="wave"><span class="preview-thumb"><span class="pv-viz-wave"><svg viewBox="0 0 40 24"><path d="M2 12 Q10 3 20 12 T38 12"/></svg></span></span><span class="preview-card-lbl">Waveform</span></button>
             </div>
           </div>
-          <div class="set-row">
-            <span class="set-name" data-i18n="settings.reduceMotion">کاهش انیمیشن‌ها</span>
-            <button class="switch" id="set-motion" type="button" role="switch" aria-checked="false"></button>
-          </div>
-          <button class="set-row set-nav-row" type="button" data-set-goto="appearance-wallpaper">
-            <div class="set-nav-meta">
-              <span class="set-name" data-i18n="settings.wallpaperTitle">Background wallpaper</span>
-              <p class="set-desc" data-i18n="settings.wallpaperDesc">Choose a geometric pattern, live Canvas scene, or custom image</p>
-            </div>
-            <span class="set-nav-end">
-              <span class="set-nav-val" id="set-wall-current"></span>
-              <svg class="icon i-16 set-nav-chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
-            </span>
-          </button>
         </section>
 
         <section class="set-pane set-subpane" data-set-pane="appearance-wallpaper">
@@ -1174,6 +1202,49 @@
               <svg class="icon i-16 set-nav-chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
             </span>
           </button>
+          <button class="set-row set-nav-row" type="button" data-set-goto="playback-mini">
+            <div class="set-nav-meta">
+              <span class="set-name" data-i18n="miniPlayer.title">Mini Player</span>
+              <p class="set-desc" data-i18n="miniPlayer.settingsDesc">Show or hide optional buttons inside the mini player</p>
+            </div>
+            <span class="set-nav-end">
+              <span class="set-nav-val" id="set-mp-count-label">5</span>
+              <svg class="icon i-16 set-nav-chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
+            </span>
+          </button>
+        </section>
+
+        <section class="set-pane set-subpane" data-set-pane="playback-mini">
+          <div class="set-sub-head">
+            <button class="set-back-btn" type="button" data-set-back="playback">
+              <svg class="icon i-16 set-back-chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
+              <span data-i18n="settings.playback">Playback</span>
+            </button>
+          </div>
+          <div class="set-pane-head">
+            <h3 class="set-pane-title" data-i18n="miniPlayer.buttonsTitle">Mini Player Buttons</h3>
+            <p class="set-desc" data-i18n="miniPlayer.coreHint">Core transport buttons (Play, Previous, Next) are always visible.</p>
+          </div>
+          <div class="set-row">
+            <span class="set-name" data-i18n="miniPlayer.optShuffle">Shuffle</span>
+            <button class="switch" type="button" role="switch" data-mp-opt="shuffle" aria-checked="true"></button>
+          </div>
+          <div class="set-row">
+            <span class="set-name" data-i18n="miniPlayer.optRepeat">Repeat</span>
+            <button class="switch" type="button" role="switch" data-mp-opt="repeat" aria-checked="true"></button>
+          </div>
+          <div class="set-row">
+            <span class="set-name" data-i18n="miniPlayer.optLyrics">Lyrics button</span>
+            <button class="switch" type="button" role="switch" data-mp-opt="lyrics" aria-checked="true"></button>
+          </div>
+          <div class="set-row">
+            <span class="set-name" data-i18n="miniPlayer.optVolume">Volume percentage (scrollable)</span>
+            <button class="switch" type="button" role="switch" data-mp-opt="volume" aria-checked="true"></button>
+          </div>
+          <div class="set-row">
+            <span class="set-name" data-i18n="miniPlayer.optCollapse">Size toggle (Expand / Compact)</span>
+            <button class="switch" type="button" role="switch" data-mp-opt="collapse" aria-checked="true"></button>
+          </div>
         </section>
 
         <section class="set-pane set-subpane" data-set-pane="playback-eq">
@@ -1246,27 +1317,87 @@
 
         <section class="set-pane" data-set-pane="library">
           <div class="set-pane-head">
-            <h3 class="set-pane-title" data-i18n="settings.library">کتابخانه و PWA</h3>
+            <h3 class="set-pane-title" data-i18n="settings.library">Library &amp; PWA</h3>
+          </div>
+          <div class="set-row">
+            <div>
+              <span class="set-name" data-i18n="settings.autoSaveBlobs">Cache audio files locally in browser</span>
+              <p class="set-desc" data-i18n="settings.autoSaveDesc">Enables offline playback across browser sessions</p>
+            </div>
+            <button class="switch" id="set-save-blobs" type="button" role="switch" aria-checked="true"></button>
+          </div>
+          <button class="set-row set-nav-row" type="button" data-set-goto="library-permissions">
+            <div class="set-nav-meta">
+              <span class="set-name" data-i18n="settings.permissionsTitle">File Permissions</span>
+              <p class="set-desc" data-i18n="settings.permissionsDesc">Manage write access for embedding synced lyrics directly into MP3 files</p>
+            </div>
+            <span class="set-nav-end">
+              <svg class="icon i-16 set-nav-chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
+            </span>
+          </button>
+          <button class="set-row set-nav-row" type="button" data-set-goto="library-network">
+            <div class="set-nav-meta">
+              <span class="set-name" data-i18n="settings.networkTitle">Network &amp; Artist Photos</span>
+              <p class="set-desc" data-i18n="settings.networkDesc">Control background bandwidth usage and artist photo downloads</p>
+            </div>
+            <span class="set-nav-end">
+              <svg class="icon i-16 set-nav-chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
+            </span>
+          </button>
+          <div class="set-row">
+            <div>
+              <span class="set-name" data-i18n="settings.backupTitle">Backup &amp; Restore</span>
+              <p class="set-desc" data-i18n="settings.backupDesc">Export or import playlists, favorites, history, stats &amp; settings</p>
+            </div>
+            <div style="display:flex; gap:8px;">
+              <input type="file" id="backup-file-input" accept="application/json,.json" hidden>
+              <button class="btn" id="btn-export-backup" type="button" data-i18n="settings.exportBackup">Export</button>
+              <button class="btn" id="btn-import-backup" type="button" data-i18n="settings.importBackup">Import</button>
+            </div>
+          </div>
+          <div class="set-row">
+            <span class="set-name" data-i18n="settings.clearCache">Clear entire library</span>
+            <button class="btn btn-danger" id="btn-clear-library" type="button">
+              <svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg>
+              <span data-i18n="settings.clearCache">Clear entire library</span>
+            </button>
+          </div>
+        </section>
+
+        <section class="set-pane set-subpane" data-set-pane="library-permissions">
+          <div class="set-sub-head">
+            <button class="set-back-btn" type="button" data-set-back="library">
+              <svg class="icon i-16 set-back-chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
+              <span data-i18n="settings.library">Library &amp; PWA</span>
+            </button>
+          </div>
+          <div class="set-pane-head">
+            <h3 class="set-pane-title" data-i18n="settings.permissionsTitle">File Permissions</h3>
           </div>
           <div class="set-row set-row-stack">
             <div class="set-perm-head">
               <div>
-                <span class="set-name" data-i18n="settings.writePermTitle">مجوز ویرایش فایل‌ها (ذخیره مستقیم لیریک)</span>
-                <p class="set-desc" data-i18n="settings.writePermDesc">مرورگر برای ذخیره مستقیم لیریک داخل فایل MP3 اصلی (به‌جای دانلود یک کپی جداگانه) به مجوز ویرایش نیاز دارد. تمام فایل‌های صوتی روی دستگاه شما باقی می‌مانند و هرگز آپلود نمی‌شوند.</p>
+                <span class="set-name" data-i18n="settings.writePermTitle">File write permission (direct lyrics embed)</span>
+                <p class="set-desc" data-i18n="settings.writePermDesc">Your browser asks for write access to save lyrics directly inside original MP3 files instead of downloading a copy. All audio stays on your device.</p>
               </div>
               <button class="btn" id="btn-request-write-perm" type="button">
                 <svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>
-                <span data-i18n="settings.writePermBtn">دریافت مجوز ویرایش</span>
+                <span data-i18n="settings.writePermBtn">Grant write access</span>
               </button>
             </div>
             <p class="set-perm-status" id="set-write-perm-status" aria-live="polite"></p>
           </div>
-          <div class="set-row">
-            <div>
-              <span class="set-name" data-i18n="settings.autoSaveBlobs">ذخیره محلی فایل‌های صوتی در مرورگر</span>
-              <p class="set-desc" data-i18n="settings.autoSaveDesc">برای پخش آفلاین بعد از بستن مرورگر</p>
-            </div>
-            <button class="switch" id="set-save-blobs" type="button" role="switch" aria-checked="true"></button>
+        </section>
+
+        <section class="set-pane set-subpane" data-set-pane="library-network">
+          <div class="set-sub-head">
+            <button class="set-back-btn" type="button" data-set-back="library">
+              <svg class="icon i-16 set-back-chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
+              <span data-i18n="settings.library">Library &amp; PWA</span>
+            </button>
+          </div>
+          <div class="set-pane-head">
+            <h3 class="set-pane-title" data-i18n="settings.networkTitle">Network &amp; Artist Photos</h3>
           </div>
           <div class="set-row">
             <div>
@@ -1282,31 +1413,13 @@
             </div>
             <button class="switch" id="set-low-data" type="button" role="switch" aria-checked="true"></button>
           </div>
-          <div class="set-row">
-            <div>
-              <span class="set-name" data-i18n="settings.backupTitle">Backup &amp; Restore</span>
-              <p class="set-desc" data-i18n="settings.backupDesc">Export or import playlists, favorites, history, stats &amp; settings</p>
-            </div>
-            <div style="display:flex; gap:8px;">
-              <input type="file" id="backup-file-input" accept="application/json,.json" hidden>
-              <button class="btn" id="btn-export-backup" type="button" data-i18n="settings.exportBackup">Export</button>
-              <button class="btn" id="btn-import-backup" type="button" data-i18n="settings.importBackup">Import</button>
-            </div>
-          </div>
-          <div class="set-row">
-            <span class="set-name" data-i18n="settings.clearCache">پاک‌سازی کامل کتابخانه</span>
-            <button class="btn btn-danger" id="btn-clear-library" type="button">
-              <svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg>
-              <span data-i18n="settings.clearCache">پاک‌سازی کامل کتابخانه</span>
-            </button>
-          </div>
         </section>
 
         <section class="set-pane" data-set-pane="about">
           <div class="about-card">
             <img class="about-logo" src="./assets/logo-mark.svg" alt="ODINE">
             <h3 class="set-pane-title" style="margin:0;">ODINE Music Player</h3>
-            <span class="about-ver t-num">v1.7.2</span>
+            <span class="about-ver t-num">v1.8.2</span>
             <p class="about-desc" data-i18n="settings.aboutDesc">A fast, minimal, local-first PWA music player with synced lyrics, modular Web Audio DSP, and zero tracking. All audio files stay on your device.</p>
             <div class="about-meta">
               <span>Local-First PWA</span>

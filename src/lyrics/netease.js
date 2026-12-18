@@ -91,9 +91,20 @@ export async function fetchBestLyricsFromNetease({ title = '', artist = '', dura
   if (cleanArtist) queries.push(`${cleanArtist} ${cleanTitle}`);
   queries.push(cleanTitle);
 
+  const getProxyBase = () => {
+    const custom = (typeof window !== 'undefined' && window.ODINE_NETEASE_PROXY) ? String(window.ODINE_NETEASE_PROXY).replace(/\/+$/, '') : '';
+    if (custom) return custom;
+    try {
+      const saved = typeof localStorage !== 'undefined' ? localStorage.getItem('odine_netease_proxy') : '';
+      if (saved) return saved.replace(/\/+$/, '');
+    } catch { /* ignore */ }
+    return '/api/netease';
+  };
+  const proxyBase = getProxyBase();
+
   let bestCandidates = [];
   for (const q of queries) {
-    const data = await fetchJson(`/api/netease/search?s=${encodeURIComponent(q)}&limit=8`);
+    const data = await fetchJson(`${proxyBase}/search?s=${encodeURIComponent(q)}&limit=8`);
     const songs = data?.result?.songs;
     if (Array.isArray(songs) && songs.length > 0) {
       bestCandidates = songs
@@ -109,7 +120,7 @@ export async function fetchBestLyricsFromNetease({ title = '', artist = '', dura
 
   let plainFallback = null;
   for (const { song } of bestCandidates) {
-    const lyrData = await fetchJson(`/api/netease/lyric?id=${encodeURIComponent(song.id)}`);
+    const lyrData = await fetchJson(`${proxyBase}/lyric?id=${encodeURIComponent(song.id)}`);
     const raw = (lyrData?.lrc?.lyric || '').trim();
     if (!raw) continue;
 

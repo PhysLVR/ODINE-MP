@@ -179,7 +179,15 @@ export async function writeId3TagsAndLyrics(blob, opts = {}) {
       if (size <= 0 || frameEnd > end) break;
 
       if (!dropIds.has(id)) {
-        keptFrames.push(bytes.subarray(pos, frameEnd));
+        if (version === 4) {
+          // Rewrite ID3v2.4 frame header with standard 32-bit BE size for ID3v2.3 compatibility
+          const frameFlags = bytes.subarray(pos + 8, pos + 10);
+          const framePayload = bytes.subarray(pos + 10, frameEnd);
+          const frameIdBytes = bytes.subarray(pos, pos + 4);
+          keptFrames.push(concatBytes([frameIdBytes, uint32BE(framePayload.byteLength), frameFlags, framePayload]));
+        } else {
+          keptFrames.push(bytes.subarray(pos, frameEnd));
+        }
       }
       pos = frameEnd;
     }

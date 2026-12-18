@@ -1,6 +1,6 @@
 {
   "name": "odine-music-player",
-  "version": "1.0.0",
+  "version": "1.8.2",
   "private": true,
   "description": "ODINE — Minimal, high-precision client-side PWA music player with embedded synced lyrics and modular Web Audio DSP.",
   "type": "module",
