@@ -44,6 +44,10 @@ function findNullTerminator(bytes, start, isWide) {
   return idx === -1 ? bytes.length : idx;
 }
 
+const MAX_RAW_COVER_BYTES = 1.4 * 1024 * 1024;
+const MAX_INLINE_COVER_BYTES = 48 * 1024;
+const COVER_MAX_DIM = 380;
+
 function bytesToDataUrl(bytes, mime = 'image/jpeg') {
   let binary = '';
   const chunk = 0x8000;
@@ -53,7 +57,46 @@ function bytesToDataUrl(bytes, mime = 'image/jpeg') {
   return `data:${mime};base64,${btoa(binary)}`;
 }
 
-function parseID3v2(buffer) {
+async function blobToDataUrl(blob) {
+  const buf = await blob.arrayBuffer();
+  return bytesToDataUrl(new Uint8Array(buf), blob.type || 'image/jpeg');
+}
+
+/**
+ * Downscales large embedded cover images off-thread (when OffscreenCanvas is available)
+ * so importing 450+ songs stays tiny in RAM/IndexedDB and decodes instantaneously.
+ */
+async function compactCoverBytes(bytes, mime = 'image/jpeg') {
+  if (!bytes || !bytes.byteLength || bytes.byteLength > MAX_RAW_COVER_BYTES) return null;
+  if (bytes.byteLength <= MAX_INLINE_COVER_BYTES) {
+    return bytesToDataUrl(bytes, mime);
+  }
+  if (typeof createImageBitmap === 'function' && typeof OffscreenCanvas !== 'undefined') {
+    let bitmap = null;
+    try {
+      const srcBlob = new Blob([bytes], { type: mime });
+      bitmap = await createImageBitmap(srcBlob);
+      const scale = Math.min(1, COVER_MAX_DIM / Math.max(bitmap.width || 1, bitmap.height || 1));
+      const w = Math.max(1, Math.round((bitmap.width || COVER_MAX_DIM) * scale));
+      const h = Math.max(1, Math.round((bitmap.height || COVER_MAX_DIM) * scale));
+      const canvas = new OffscreenCanvas(w, h);
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.drawImage(bitmap, 0, 0, w, h);
+        const outBlob = await canvas.convertToBlob({ type: 'image/jpeg', quality: 0.78 });
+        return await blobToDataUrl(outBlob);
+      }
+    } catch {
+      // Fall through to size guard below
+    } finally {
+      bitmap?.close?.();
+    }
+  }
+  // Fallback when OffscreenCanvas is unavailable: skip overly huge covers to avoid OOM
+  return bytes.byteLength <= 220 * 1024 ? bytesToDataUrl(bytes, mime) : null;
+}
+
+async function parseID3v2(buffer) {
   const view = new DataView(buffer);
   const bytes = new Uint8Array(buffer);
   const result = { format: 'MP3' };
@@ -90,6 +133,8 @@ function parseID3v2(buffer) {
     else if (id === 'TPE1') result.artist = decodeText(frame.subarray(1), frame[0]);
     else if (id === 'TALB') result.album = decodeText(frame.subarray(1), frame[0]);
     else if (id === 'TDRC' || id === 'TYER') result.year = decodeText(frame.subarray(1), frame[0]).slice(0, 4);
+    else if (id === 'TRCK') result.track = decodeText(frame.subarray(1), frame[0]);
+    else if (id === 'TCON') result.genre = decodeText(frame.subarray(1), frame[0]);
     else if (id === 'USLT' && size > 4) {
       const enc = frame[0];
       const isWide = enc === 1 || enc === 2;
@@ -133,7 +178,7 @@ function parseID3v2(buffer) {
       const descEnd = findNullTerminator(frame, descStart, isWide);
       const imgStart = descEnd + (isWide ? 2 : 1);
       if (imgStart < frame.length) {
-        result.cover = bytesToDataUrl(frame.subarray(imgStart), mime);
+        result.cover = await compactCoverBytes(frame.subarray(imgStart), mime);
       }
     }
   }
@@ -141,7 +186,7 @@ function parseID3v2(buffer) {
   return result;
 }
 
-function parseFlac(buffer) {
+async function parseFlac(buffer) {
   const bytes = new Uint8Array(buffer);
   const view = new DataView(buffer);
   const result = { format: 'FLAC' };
@@ -160,11 +205,18 @@ function parseFlac(buffer) {
     if (pos + blockLen > buffer.byteLength) break;
 
     if (blockType === 0 && blockLen >= 18) {
-      // STREAMINFO
+      // STREAMINFO: sampleRate (20 bits), channels (3), bps (5), totalSamples (36 bits)
       const b10 = bytes[pos + 10];
       const b11 = bytes[pos + 11];
       const b12 = bytes[pos + 12];
+      const b13 = bytes[pos + 13];
       result.sampleRate = (b10 << 12) | (b11 << 4) | (b12 >> 4);
+      const totalSamplesHi = (b13 & 0x0f) * 0x100000000;
+      const totalSamplesLo = view.getUint32(pos + 14, false);
+      const totalSamples = totalSamplesHi + totalSamplesLo;
+      if (result.sampleRate > 0 && totalSamples > 0) {
+        result.duration = totalSamples / result.sampleRate;
+      }
     } else if (blockType === 4) {
       // VORBIS_COMMENT
       let cPos = pos;
@@ -187,6 +239,8 @@ function parseFlac(buffer) {
           else if (key === 'ARTIST') result.artist = val;
           else if (key === 'ALBUM') result.album = val;
           else if (key === 'DATE' || key === 'YEAR') result.year = val.slice(0, 4);
+          else if (key === 'TRACKNUMBER') result.track = val;
+          else if (key === 'GENRE') result.genre = val;
           else if (key === 'SYNCEDLYRICS') result.syncedLyrics = val;
           else if (key === 'LYRICS' || key === 'UNSYNCEDLYRICS') result.uslt = val;
         }
@@ -203,7 +257,7 @@ function parseFlac(buffer) {
       const dataLen = view.getUint32(pPos, false);
       pPos += 4;
       if (pPos + dataLen <= pos + blockLen) {
-        result.cover = bytesToDataUrl(bytes.subarray(pPos, pPos + dataLen), mime);
+        result.cover = await compactCoverBytes(bytes.subarray(pPos, pPos + dataLen), mime);
       }
     }
 
@@ -251,33 +305,160 @@ function parseMp4Lyrics(buffer) {
   return result;
 }
 
+const MP3_BITRATES_V1_L3 = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, 0];
+const MP3_BITRATES_V2_L3 = [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160, 0];
+const MP3_SAMPLERATES_V1 = [44100, 48000, 32000, 0];
+const MP3_SAMPLERATES_V2 = [22050, 24000, 16000, 0];
+const MP3_SAMPLERATES_V25 = [11025, 12000, 8000, 0];
+
 /**
- * Parse embedded metadata, cover art, and synced/unsynced lyrics from a File/Blob.
+ * Pure binary MP3 duration parser (Xing/Info/VBRI VBR header or CBR frame estimate).
+ * Reads only a tiny 16KB slice starting right after the ID3v2 tag.
+ */
+async function estimateMp3Duration(file, audioStart = 0) {
+  try {
+    const start = Math.max(0, audioStart);
+    const len = Math.min(16384, file.size - start);
+    if (len < 64) return { duration: 0, sampleRate: 0 };
+    const buf = await file.slice(start, start + len).arrayBuffer();
+    const b = new Uint8Array(buf);
+    const v = new DataView(buf);
+
+    for (let i = 0; i < b.length - 48; i++) {
+      if (b[i] !== 0xff || (b[i + 1] & 0xe0) !== 0xe0) continue;
+      const versionBits = (b[i + 1] >> 3) & 0x03; // 3=MPEG1, 2=MPEG2, 0=MPEG2.5
+      const layerBits = (b[i + 1] >> 1) & 0x03;   // 1=Layer III
+      if (versionBits === 1 || layerBits !== 1) continue;
+
+      const bitrateIdx = (b[i + 2] >> 4) & 0x0f;
+      const srIdx = (b[i + 2] >> 2) & 0x03;
+      const channelMode = (b[i + 3] >> 6) & 0x03;
+      if (bitrateIdx === 0 || bitrateIdx === 15 || srIdx === 3) continue;
+
+      const isV1 = versionBits === 3;
+      const bitrateKbps = isV1 ? MP3_BITRATES_V1_L3[bitrateIdx] : MP3_BITRATES_V2_L3[bitrateIdx];
+      const sampleRate = isV1
+        ? MP3_SAMPLERATES_V1[srIdx]
+        : (versionBits === 2 ? MP3_SAMPLERATES_V2[srIdx] : MP3_SAMPLERATES_V25[srIdx]);
+      if (!bitrateKbps || !sampleRate) continue;
+
+      const samplesPerFrame = isV1 ? 1152 : 576;
+      const sideInfo = isV1 ? (channelMode === 3 ? 17 : 32) : (channelMode === 3 ? 9 : 17);
+
+      const xingOff = i + 4 + sideInfo;
+      if (xingOff + 12 <= b.length) {
+        const tag = String.fromCharCode(b[xingOff], b[xingOff + 1], b[xingOff + 2], b[xingOff + 3]);
+        if (tag === 'Xing' || tag === 'Info') {
+          const flags = v.getUint32(xingOff + 4, false);
+          if (flags & 0x01) {
+            const frames = v.getUint32(xingOff + 8, false);
+            if (frames > 0) return { duration: (frames * samplesPerFrame) / sampleRate, sampleRate };
+          }
+        }
+      }
+
+      const vbriOff = i + 36;
+      if (vbriOff + 18 <= b.length) {
+        const vtag = String.fromCharCode(b[vbriOff], b[vbriOff + 1], b[vbriOff + 2], b[vbriOff + 3]);
+        if (vtag === 'VBRI') {
+          const frames = v.getUint32(vbriOff + 14, false);
+          if (frames > 0) return { duration: (frames * samplesPerFrame) / sampleRate, sampleRate };
+        }
+      }
+
+      const audioBytes = Math.max(0, file.size - (start + i) - 128);
+      return { duration: (audioBytes * 8) / (bitrateKbps * 1000), sampleRate };
+    }
+  } catch { /* ignore */ }
+  return { duration: 0, sampleRate: 0 };
+}
+
+async function estimateWavDuration(file) {
+  try {
+    const buf = await file.slice(0, Math.min(file.size, 4096)).arrayBuffer();
+    const b = new Uint8Array(buf);
+    const v = new DataView(buf);
+    if (b.length < 44) return { duration: 0, sampleRate: 0 };
+    const riff = String.fromCharCode(b[0], b[1], b[2], b[3]);
+    const wave = String.fromCharCode(b[8], b[9], b[10], b[11]);
+    if (riff !== 'RIFF' || wave !== 'WAVE') return { duration: 0, sampleRate: 0 };
+    let pos = 12;
+    let byteRate = 0;
+    let sampleRate = 0;
+    while (pos + 8 <= b.length) {
+      const id = String.fromCharCode(b[pos], b[pos + 1], b[pos + 2], b[pos + 3]);
+      const sz = v.getUint32(pos + 4, true);
+      if (id === 'fmt ' && pos + 20 <= b.length) {
+        sampleRate = v.getUint32(pos + 12, true);
+        byteRate = v.getUint32(pos + 16, true);
+      } else if (id === 'data' && byteRate > 0) {
+        return { duration: sz / byteRate, sampleRate };
+      }
+      pos += 8 + sz + (sz % 2);
+    }
+  } catch { /* ignore */ }
+  return { duration: 0, sampleRate: 0 };
+}
+
+/**
+ * Parse embedded metadata, cover art, duration, and synced/unsynced lyrics from a File/Blob.
+ * Reads ONLY the exact header slice required (never loads full multi-MB audio data).
  */
 export async function parseAudioFileTags(file) {
   const name = (file.name || '').toLowerCase();
-  // Read first 4MB for tags + artwork (more than enough for 99.9% of tracks)
-  const sliceSize = Math.min(file.size, 4 * 1024 * 1024);
-  const buffer = await file.slice(0, sliceSize).arrayBuffer();
 
   if (name.endsWith('.mp3') || file.type === 'audio/mpeg') {
-    return parseID3v2(buffer);
+    const headBuf = await file.slice(0, Math.min(file.size, 10)).arrayBuffer();
+    let audioStart = 0;
+    let result = { format: 'MP3' };
+    if (headBuf.byteLength >= 10) {
+      const h = new Uint8Array(headBuf);
+      if (h[0] === 0x49 && h[1] === 0x44 && h[2] === 0x33) {
+        const view = new DataView(headBuf);
+        const tagSize = readSyncsafe(view, 6);
+        audioStart = Math.min(file.size, 10 + tagSize);
+        const exactRead = Math.min(audioStart, 1.5 * 1024 * 1024);
+        const buf = await file.slice(0, exactRead).arrayBuffer();
+        result = await parseID3v2(buf);
+      }
+    }
+    const meta = await estimateMp3Duration(file, audioStart);
+    if (meta.duration > 0) result.duration = meta.duration;
+    if (meta.sampleRate > 0 && !result.sampleRate) result.sampleRate = meta.sampleRate;
+    return result;
   }
+
+  const sliceSize = Math.min(file.size, 512 * 1024);
   if (name.endsWith('.flac') || file.type === 'audio/flac') {
-    return parseFlac(buffer);
+    const buffer = await file.slice(0, sliceSize).arrayBuffer();
+    return await parseFlac(buffer);
   }
   if (name.endsWith('.m4a') || name.endsWith('.mp4') || file.type === 'audio/mp4') {
+    const buffer = await file.slice(0, sliceSize).arrayBuffer();
     return parseMp4Lyrics(buffer);
   }
   if (name.endsWith('.ogg') || name.endsWith('.opus')) {
     return { format: 'OGG' };
   }
   if (name.endsWith('.wav')) {
-    return { format: 'WAV' };
+    const meta = await estimateWavDuration(file);
+    return { format: 'WAV', duration: meta.duration || 0, sampleRate: meta.sampleRate || 0 };
   }
-  // Fallback sniff for ID3 or fLaC
-  const head = new Uint8Array(buffer.slice(0, 4));
-  if (head[0] === 0x49 && head[1] === 0x44 && head[2] === 0x33) return parseID3v2(buffer);
-  if (head[0] === 0x66 && head[1] === 0x4c && head[2] === 0x61 && head[3] === 0x43) return parseFlac(buffer);
+
+  const sniffBuf = await file.slice(0, Math.min(file.size, 16)).arrayBuffer();
+  const head = new Uint8Array(sniffBuf);
+  if (head[0] === 0x49 && head[1] === 0x44 && head[2] === 0x33) {
+    const tagSize = readSyncsafe(new DataView(sniffBuf), 6);
+    const audioStart = Math.min(file.size, 10 + tagSize);
+    const exactRead = Math.min(audioStart, 1.5 * 1024 * 1024);
+    const result = await parseID3v2(await file.slice(0, exactRead).arrayBuffer());
+    const meta = await estimateMp3Duration(file, audioStart);
+    if (meta.duration > 0) result.duration = meta.duration;
+    if (meta.sampleRate > 0 && !result.sampleRate) result.sampleRate = meta.sampleRate;
+    return result;
+  }
+  if (head[0] === 0x66 && head[1] === 0x4c && head[2] === 0x61 && head[3] === 0x43) {
+    return await parseFlac(await file.slice(0, sliceSize).arrayBuffer());
+  }
   return { format: 'AUDIO' };
 }

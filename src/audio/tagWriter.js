@@ -93,12 +93,72 @@ function buildSyltFrame(lines, lang = 'fas') {
   return buildFrame('SYLT', concatBytes(parts));
 }
 
+function buildTextFrame(id, text) {
+  const clean = String(text ?? '').trim();
+  if (!clean) return null;
+  const payload = concatBytes([new Uint8Array([0x01]), encodeUTF16LE(clean, true)]);
+  return buildFrame(id, payload);
+}
+
+function buildApicFrame(coverBytes, mime = 'image/jpeg', description = 'Cover') {
+  if (!coverBytes || !coverBytes.byteLength) return null;
+  const mimeBytes = new TextEncoder().encode(mime || 'image/jpeg');
+  const descBytes = encodeUTF16LE(description, true);
+  const payload = concatBytes([
+    new Uint8Array([0x01]),     // UTF-16 encoding
+    mimeBytes,
+    new Uint8Array([0x00]),     // MIME null terminator
+    new Uint8Array([0x03]),     // Picture type: 3 = Cover (front)
+    descBytes,
+    new Uint8Array([0x00, 0x00]), // Description UTF-16 null terminator
+    coverBytes instanceof Uint8Array ? coverBytes : new Uint8Array(coverBytes)
+  ]);
+  return buildFrame('APIC', payload);
+}
+
+function dataUrlToBytes(dataUrl) {
+  if (!dataUrl || typeof dataUrl !== 'string' || !dataUrl.startsWith('data:')) return null;
+  const comma = dataUrl.indexOf(',');
+  if (comma === -1) return null;
+  const meta = dataUrl.slice(5, comma);
+  const mime = meta.split(';')[0] || 'image/jpeg';
+  const b64 = dataUrl.slice(comma + 1);
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return { bytes, mime };
+}
+
 /**
- * Embeds USLT + SYLT frames into an MP3 Blob and returns a new Blob.
+ * Full ID3v2.3 writer: updates metadata (TIT2/TPE1/TALB/TYER/TRCK/TCON),
+ * optional cover art (APIC), and/or lyrics (USLT + SYLT) while preserving untouched frames.
  */
-export async function embedLyricsInMp3(blob, lrcText, parsedLines = [], lang = 'fas') {
+export async function writeId3TagsAndLyrics(blob, opts = {}) {
+  const {
+    title,
+    artist,
+    album,
+    year,
+    track,
+    genre,
+    coverDataUrl, // string data: URL to write, null to clear, undefined to keep existing
+    lrcText,      // string to write, undefined to keep existing
+    parsedLines = [],
+    lang = 'fas'
+  } = opts;
+
   const arrayBuffer = await blob.arrayBuffer();
   const bytes = new Uint8Array(arrayBuffer);
+
+  const dropIds = new Set();
+  if (title !== undefined) dropIds.add('TIT2');
+  if (artist !== undefined) dropIds.add('TPE1');
+  if (album !== undefined) dropIds.add('TALB');
+  if (year !== undefined) { dropIds.add('TDRC'); dropIds.add('TYER'); }
+  if (track !== undefined) dropIds.add('TRCK');
+  if (genre !== undefined) dropIds.add('TCON');
+  if (coverDataUrl !== undefined) dropIds.add('APIC');
+  if (lrcText !== undefined) { dropIds.add('USLT'); dropIds.add('SYLT'); }
 
   let audioStart = 0;
   const keptFrames = [];
@@ -118,17 +178,35 @@ export async function embedLyricsInMp3(blob, lrcText, parsedLines = [], lang = '
       const frameEnd = pos + 10 + size;
       if (size <= 0 || frameEnd > end) break;
 
-      if (id !== 'USLT' && id !== 'SYLT') {
+      if (!dropIds.has(id)) {
         keptFrames.push(bytes.subarray(pos, frameEnd));
       }
       pos = frameEnd;
     }
   }
 
-  const newFrames = [...keptFrames, buildUsltFrame(lrcText, lang)];
-  const timedOnly = parsedLines.filter((l) => l.time !== null && Number.isFinite(l.time));
-  if (timedOnly.length > 0) {
-    newFrames.push(buildSyltFrame(timedOnly, lang));
+  const newFrames = [...keptFrames];
+  if (title !== undefined) { const f = buildTextFrame('TIT2', title); if (f) newFrames.push(f); }
+  if (artist !== undefined) { const f = buildTextFrame('TPE1', artist); if (f) newFrames.push(f); }
+  if (album !== undefined) { const f = buildTextFrame('TALB', album); if (f) newFrames.push(f); }
+  if (year !== undefined) { const f = buildTextFrame('TYER', String(year).slice(0, 4)); if (f) newFrames.push(f); }
+  if (track !== undefined) { const f = buildTextFrame('TRCK', track); if (f) newFrames.push(f); }
+  if (genre !== undefined) { const f = buildTextFrame('TCON', genre); if (f) newFrames.push(f); }
+
+  if (coverDataUrl && typeof coverDataUrl === 'string') {
+    const parsedCover = dataUrlToBytes(coverDataUrl);
+    if (parsedCover) {
+      const f = buildApicFrame(parsedCover.bytes, parsedCover.mime);
+      if (f) newFrames.push(f);
+    }
+  }
+
+  if (lrcText !== undefined && lrcText !== null) {
+    newFrames.push(buildUsltFrame(lrcText, lang));
+    const timedOnly = (parsedLines || []).filter((l) => l.time !== null && Number.isFinite(l.time));
+    if (timedOnly.length > 0) {
+      newFrames.push(buildSyltFrame(timedOnly, lang));
+    }
   }
 
   const body = concatBytes(newFrames);
@@ -139,4 +217,11 @@ export async function embedLyricsInMp3(blob, lrcText, parsedLines = [], lang = '
 
   const audioData = bytes.subarray(audioStart);
   return new Blob([id3Header, body, audioData], { type: 'audio/mpeg' });
+}
+
+/**
+ * Backwards-compatible wrapper that embeds USLT + SYLT frames into an MP3 Blob.
+ */
+export async function embedLyricsInMp3(blob, lrcText, parsedLines = [], lang = 'fas') {
+  return writeId3TagsAndLyrics(blob, { lrcText, parsedLines, lang });
 }

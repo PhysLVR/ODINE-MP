@@ -35,6 +35,8 @@ const initialState = {
   // Active Track Lyrics
   lyrics: null,              // Parsed lyrics object { format, source, lines: [...] }
   activeLyricIndex: -1,
+  lyricsTranslation: null,   // Array<string|null> aligned with lyrics.lines
+  showTranslation: false,
 
   // Settings (persisted to localStorage / IndexedDB)
   settings: {
@@ -53,7 +55,11 @@ const initialState = {
     eqPreset: 'flat',
     eqGains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
     persianDigits: true,
-    autoSaveBlobs: true
+    autoSaveBlobs: false,
+    lyricTranslateLang: 'fa',
+    emptyCoverStyle: 'aurora',
+    wallpaper: 'none',
+    songsViewMode: 'list' // list | collage
   }
 };
 

@@ -9,6 +9,9 @@
  *  4. Rank candidates: syncedLyrics > plainLyrics, closest duration match wins
  */
 
+import { fetchBestLyricsFromNetease } from './netease.js';
+import { foldDiacritics, expandSearchVariants } from '../core/utils.js';
+
 const LRCLIB_BASE = 'https://lrclib.net/api';
 const REQUEST_TIMEOUT_MS = 8000;
 
@@ -40,22 +43,77 @@ async function fetchJson(url) {
   }
 }
 
-function scoreCandidate(item, targetDuration) {
+function normText(str = '') {
+  return foldDiacritics(str)
+    .toLowerCase()
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function getPrimaryArtist(str = '') {
+  return String(str)
+    .split(/\s*(?:&|,|\/|\band\b|\bft\.?\b|\bfeat\.?\b|و)\s*/i)[0]
+    ?.trim() || '';
+}
+
+function scoreCandidate(item, targetDuration, targetTitle = '', targetArtist = '') {
   if (!item || item.instrumental) return -1;
   let score = 0;
-  if (item.syncedLyrics && item.syncedLyrics.trim()) score += 100;
-  else if (item.plainLyrics && item.plainLyrics.trim()) score += 30;
+
+  if (item.syncedLyrics && item.syncedLyrics.trim()) score += 60;
+  else if (item.plainLyrics && item.plainLyrics.trim()) score += 20;
   else return -1;
 
+  // 1. Strict title match (hard-reject completely unrelated songs)
+  const tTitle = normText(targetTitle);
+  const cTitle = normText(item.trackName || item.name || '');
+  if (tTitle && cTitle) {
+    if (cTitle === tTitle) {
+      score += 80;
+    } else if (cTitle.includes(tTitle) || tTitle.includes(cTitle)) {
+      score += 45;
+    } else {
+      const tWords = tTitle.split(' ').filter((w) => w.length >= 2);
+      const cSet = new Set(cTitle.split(' ').filter((w) => w.length >= 2));
+      const hits = tWords.filter((w) => cSet.has(w)).length;
+      if (hits === 0) return -1; // unrelated title -> reject immediately
+      const overlap = hits / Math.max(1, tWords.length);
+      if (overlap >= 0.7) score += 45;
+      else if (overlap >= 0.4) score += 22;
+      else return -1;
+    }
+  }
+
+  // 2. Artist match (supports multi-artist strings like "A & B")
+  const tArtist = normText(targetArtist);
+  const cArtist = normText(item.artistName || '');
+  if (tArtist && cArtist) {
+    const primaryTarget = normText(getPrimaryArtist(targetArtist));
+    if (cArtist === tArtist || (primaryTarget && cArtist.includes(primaryTarget))) {
+      score += 45;
+    } else {
+      const aTokens = tArtist.split(' ').filter((w) => w.length >= 2);
+      const cTokens = new Set(cArtist.split(' ').filter((w) => w.length >= 2));
+      const aHits = aTokens.filter((w) => cTokens.has(w)).length;
+      if (aHits > 0) score += 25;
+      else score -= 45; // different artist penalty
+    }
+  }
+
+  // 3. Duration match
   if (Number.isFinite(targetDuration) && targetDuration > 0 && Number.isFinite(item.duration)) {
     const diff = Math.abs(item.duration - targetDuration);
     if (diff <= 2) score += 40;
     else if (diff <= 5) score += 25;
-    else if (diff <= 15) score += 10;
-    else score -= Math.min(30, diff / 4);
+    else if (diff <= 12) score += 10;
+    else if (diff > 25) score -= Math.min(45, diff / 2.5);
   }
   return score;
 }
+
+const MIN_ACCEPT_SCORE = 80;
 
 function normalizeRecord(rec) {
   if (!rec) return null;
@@ -105,6 +163,8 @@ export async function fetchBestLyricsFromLrclib({ title = '', artist = '', album
 
   if (!cleanTitle) return null;
 
+  const primaryArtist = getPrimaryArtist(cleanArtist);
+
   // 1. Exact match endpoint (/api/get)
   if (cleanArtist) {
     const params = new URLSearchParams({
@@ -115,18 +175,19 @@ export async function fetchBestLyricsFromLrclib({ title = '', artist = '', album
     if (duration > 0) params.set('duration', String(Math.round(duration)));
 
     const exact = await fetchJson(`${LRCLIB_BASE}/get?${params.toString()}`);
-    if (exact?.syncedLyrics?.trim()) {
+    if (exact?.syncedLyrics?.trim() && scoreCandidate(exact, duration, cleanTitle, cleanArtist) >= MIN_ACCEPT_SCORE) {
       return normalizeRecord(exact);
     }
-    // Keep plain exact match as fallback while still searching for a synced version
-    const exactFallback = normalizeRecord(exact);
+    const exactFallback = exact && scoreCandidate(exact, duration, cleanTitle, cleanArtist) >= MIN_ACCEPT_SCORE
+      ? normalizeRecord(exact)
+      : null;
 
-    // 2. Structured search for best synced match
-    const results = await searchLrclib({ title: cleanTitle, artist: cleanArtist });
+    // 2. Structured search for best synced match (tries primary artist if multi-artist)
+    const results = await searchLrclib({ title: cleanTitle, artist: primaryArtist || cleanArtist });
     let best = null;
-    let bestScore = -1;
+    let bestScore = MIN_ACCEPT_SCORE - 1;
     for (const item of results) {
-      const s = scoreCandidate(item, duration);
+      const s = scoreCandidate(item, duration, cleanTitle, cleanArtist);
       if (s > bestScore) {
         bestScore = s;
         best = item;
@@ -134,21 +195,69 @@ export async function fetchBestLyricsFromLrclib({ title = '', artist = '', album
     }
     const normalizedBest = normalizeRecord(best);
     if (normalizedBest?.format === 'synced') return normalizedBest;
-    if (exactFallback) return exactFallback;
-    if (normalizedBest) return normalizedBest;
+
+    // 3. Broad keyword search (?q=) with original + diacritic-folded variants
+    const broadQuery = primaryArtist ? `${primaryArtist} ${cleanTitle}` : cleanTitle;
+    const broadVariants = expandSearchVariants(broadQuery, 4);
+    const broadBatches = await Promise.all(broadVariants.map((q) => searchLrclib({ query: q })));
+    const seenIds = new Set();
+    const broadResults = [];
+    for (const batch of broadBatches) {
+      for (const item of batch) {
+        const key = item?.id ?? `${item?.trackName}|${item?.artistName}|${item?.duration}`;
+        if (!seenIds.has(key)) {
+          seenIds.add(key);
+          broadResults.push(item);
+        }
+      }
+    }
+    let broadBest = null;
+    let broadScore = MIN_ACCEPT_SCORE - 1;
+    for (const item of broadResults) {
+      const s = scoreCandidate(item, duration, cleanTitle, cleanArtist);
+      if (s > broadScore) {
+        broadScore = s;
+        broadBest = item;
+      }
+    }
+    const normalizedBroad = normalizeRecord(broadBest);
+    if (normalizedBroad?.format === 'synced') return normalizedBroad;
+
+    const lrcPlainFallback = exactFallback || normalizedBest || normalizedBroad || null;
+
+    // 4. Fallback to NetEase when LRCLIB has no synced match (great for Persian tracks)
+    const netease = await fetchBestLyricsFromNetease({ title: cleanTitle, artist: primaryArtist || cleanArtist, duration });
+    if (netease?.format === 'synced') return netease;
+    return lrcPlainFallback || netease || null;
   }
 
-  // 3. Broad keyword search (?q=)
-  const broadQuery = cleanArtist ? `${cleanArtist} ${cleanTitle}` : cleanTitle;
-  const broadResults = await searchLrclib({ query: broadQuery });
+  // 3. Broad keyword search (?q=) with original + diacritic-folded variants when artist is unknown
+  const unknownBatches = await Promise.all(expandSearchVariants(cleanTitle, 4).map((q) => searchLrclib({ query: q })));
+  const seenUnknown = new Set();
+  const broadResults = [];
+  for (const batch of unknownBatches) {
+    for (const item of batch) {
+      const key = item?.id ?? `${item?.trackName}|${item?.artistName}|${item?.duration}`;
+      if (!seenUnknown.has(key)) {
+        seenUnknown.add(key);
+        broadResults.push(item);
+      }
+    }
+  }
   let best = null;
-  let bestScore = -1;
+  let bestScore = MIN_ACCEPT_SCORE - 1;
   for (const item of broadResults) {
-    const s = scoreCandidate(item, duration);
+    const s = scoreCandidate(item, duration, cleanTitle, '');
     if (s > bestScore) {
       bestScore = s;
       best = item;
     }
   }
-  return normalizeRecord(best);
+  const normalizedBest = normalizeRecord(best);
+  if (normalizedBest?.format === 'synced') return normalizedBest;
+
+  // 4. Fallback to NetEase when LRCLIB has no synced match
+  const netease = await fetchBestLyricsFromNetease({ title: cleanTitle, artist: '', duration });
+  if (netease?.format === 'synced') return netease;
+  return normalizedBest || netease || null;
 }

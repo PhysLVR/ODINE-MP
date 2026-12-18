@@ -72,8 +72,13 @@ export function initAudioLab() {
   document.querySelectorAll('[data-action="close-audio-lab"]').forEach((btn) => {
     btn.addEventListener('click', close);
   });
+  let pointerDownOnBackdrop = false;
+  modal?.addEventListener('pointerdown', (e) => {
+    pointerDownOnBackdrop = e.target === modal;
+  });
   modal?.addEventListener('click', (e) => {
-    if (e.target === modal) close();
+    if (pointerDownOnBackdrop && e.target === modal) close();
+    pointerDownOnBackdrop = false;
   });
 
   eqSwitch?.addEventListener('click', () => {

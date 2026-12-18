@@ -1,10 +1,12 @@
 /**
- * ODINE — IndexedDB Storage Layer
- * Persists library metadata, audio blobs, embedded/custom lyrics, playlists, and stats.
+ * ODINE — IndexedDB Storage Layer (v2)
+ * Persists library metadata, audio blobs, native file handles, embedded/custom lyrics,
+ * cached lyric translations, playlists, and stats.
+ * Uses batched single-transaction writes for lag-free streaming imports.
  */
 
 const DB_NAME = 'odine_music_db';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 let dbPromise = null;
 
@@ -20,8 +22,14 @@ function openDB() {
       if (!db.objectStoreNames.contains('blobs')) {
         db.createObjectStore('blobs', { keyPath: 'id' });
       }
+      if (!db.objectStoreNames.contains('handles')) {
+        db.createObjectStore('handles', { keyPath: 'id' });
+      }
       if (!db.objectStoreNames.contains('lyrics')) {
         db.createObjectStore('lyrics', { keyPath: 'id' });
+      }
+      if (!db.objectStoreNames.contains('translations')) {
+        db.createObjectStore('translations', { keyPath: 'key' });
       }
       if (!db.objectStoreNames.contains('playlists')) {
         db.createObjectStore('playlists', { keyPath: 'id' });
@@ -37,13 +45,28 @@ function openDB() {
 }
 
 async function tx(storeName, mode, operation) {
-  const db = await openDB();
+  const database = await openDB();
   return new Promise((resolve, reject) => {
-    const transaction = db.transaction(storeName, mode);
+    const transaction = database.transaction(storeName, mode);
     const store = transaction.objectStore(storeName);
     const req = operation(store);
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
+  });
+}
+
+async function txBatch(storeName, records) {
+  if (!records || !records.length) return;
+  const database = await openDB();
+  return new Promise((resolve, reject) => {
+    const transaction = database.transaction(storeName, 'readwrite');
+    const store = transaction.objectStore(storeName);
+    for (let i = 0; i < records.length; i++) {
+      store.put(records[i]);
+    }
+    transaction.oncomplete = () => resolve();
+    transaction.onerror = () => reject(transaction.error);
+    transaction.onabort = () => reject(transaction.error);
   });
 }
 
@@ -56,14 +79,28 @@ export const db = {
     return tx('tracks', 'readwrite', (s) => s.put(track));
   },
 
+  async saveTracksBatch(tracks) {
+    return txBatch('tracks', tracks);
+  },
+
   async deleteTrack(id) {
-    await tx('tracks', 'readwrite', (s) => s.delete(id));
-    await tx('blobs', 'readwrite', (s) => s.delete(id));
-    await tx('lyrics', 'readwrite', (s) => s.delete(id));
+    const database = await openDB();
+    return new Promise((resolve, reject) => {
+      const names = ['tracks', 'blobs', 'handles', 'lyrics'];
+      const transaction = database.transaction(names, 'readwrite');
+      names.forEach((n) => transaction.objectStore(n).delete(id));
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error);
+    });
   },
 
   async saveBlob(id, blob) {
     return tx('blobs', 'readwrite', (s) => s.put({ id, blob }));
+  },
+
+  async saveBlobsBatch(entries) {
+    // entries: [{ id, blob }]
+    return txBatch('blobs', entries);
   },
 
   async getBlob(id) {
@@ -71,12 +108,46 @@ export const db = {
     return rec ? rec.blob : null;
   },
 
+  async saveHandle(id, handle) {
+    return tx('handles', 'readwrite', (s) => s.put({ id, handle }));
+  },
+
+  async saveHandlesBatch(entries) {
+    // entries: [{ id, handle }]
+    return txBatch('handles', entries);
+  },
+
+  async getHandle(id) {
+    const rec = await tx('handles', 'readonly', (s) => s.get(id));
+    return rec ? rec.handle : null;
+  },
+
+  async getAllHandles() {
+    return (await tx('handles', 'readonly', (s) => s.getAll())) || [];
+  },
+
   async saveLyrics(id, raw, source, format = 'lrc') {
     return tx('lyrics', 'readwrite', (s) => s.put({ id, raw, source, format, updatedAt: Date.now() }));
   },
 
+  async saveLyricsBatch(entries) {
+    // entries: [{ id, raw, source, format, updatedAt }]
+    return txBatch('lyrics', entries);
+  },
+
   async getLyrics(id) {
     return tx('lyrics', 'readonly', (s) => s.get(id));
+  },
+
+  async saveTranslation(trackId, targetLang, lines) {
+    const key = `${trackId}::${targetLang}`;
+    return tx('translations', 'readwrite', (s) => s.put({ key, trackId, targetLang, lines, updatedAt: Date.now() }));
+  },
+
+  async getTranslation(trackId, targetLang) {
+    const key = `${trackId}::${targetLang}`;
+    const rec = await tx('translations', 'readonly', (s) => s.get(key));
+    return rec ? rec.lines : null;
   },
 
   async getAllPlaylists() {
@@ -102,7 +173,7 @@ export const db = {
 
   async clearAll() {
     const database = await openDB();
-    const names = ['tracks', 'blobs', 'lyrics', 'playlists', 'meta'];
+    const names = ['tracks', 'blobs', 'handles', 'lyrics', 'translations', 'playlists', 'meta'];
     return new Promise((resolve, reject) => {
       const t = database.transaction(names, 'readwrite');
       names.forEach((n) => t.objectStore(n).clear());

@@ -13,8 +13,23 @@ function ensureContainer() {
   return container;
 }
 
-export function showToast(message, durationMs = 2600) {
+const MAX_TOASTS = 2;
+
+export function showToast(message, durationMs = 2400) {
   const host = ensureContainer();
+
+  // Deduplicate: if the same message is already visible, refresh it instead of stacking
+  const existing = Array.from(host.querySelectorAll('.toast'));
+  const dup = existing.find((node) => node.textContent === message);
+  if (dup) {
+    dup.remove();
+  }
+
+  // Cap total visible toasts so rapid actions never flood the screen
+  while (host.children.length >= MAX_TOASTS) {
+    host.firstElementChild?.remove();
+  }
+
   const el = document.createElement('div');
   el.className = 'toast';
   el.textContent = message;

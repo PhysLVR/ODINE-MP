@@ -58,12 +58,34 @@ export function initPlayerBar(handlers) {
   let lastTrackId = null;
   let switchTimer = null;
 
+  let bgTimer = null;
+  let mediaSessionTimer = null;
+
+  const getEmptyCoverMarkup = (track) => {
+    const style = store.get('settings').emptyCoverStyle || 'aurora';
+    if (style === 'vinyl') {
+      return `<div class="np-empty-emblem" aria-hidden="true"><div class="np-empty-disc"><div class="np-empty-hub"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg></div></div></div>`;
+    }
+    if (style === 'wave') {
+      return `<div class="np-empty-emblem" aria-hidden="true"><div class="np-empty-wave"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div></div>`;
+    }
+    if (style === 'monogram') {
+      const rawTitle = (track?.title || 'O').trim();
+      const firstChar = Array.from(rawTitle)[0]?.toUpperCase() || 'O';
+      const fmt = (track?.format || 'AUDIO').toUpperCase();
+      return `<div class="np-empty-emblem" aria-hidden="true"><div class="np-empty-monogram"><span class="np-empty-letter">${firstChar}</span><span class="np-empty-tag">${fmt}</span></div></div>`;
+    }
+    // Default: 'aurora'
+    return `<div class="np-empty-emblem" aria-hidden="true"><div class="np-empty-aurora"><div class="np-empty-aurora-ring"><div class="np-empty-aurora-core"></div></div></div></div>`;
+  };
+
   const applyTrackDom = (track, isFav) => {
+    const hasCover = Boolean(track?.cover);
     if (pbTitle) pbTitle.textContent = track ? track.title : t('player.noTrack');
     if (pbArtist) pbArtist.textContent = track ? track.artist : t('app.tagline');
     if (pbCover) {
-      pbCover.className = `art ph-${track?.ph || 1}`;
-      pbCover.innerHTML = track?.cover ? `<img src="${track.cover}" alt="">` : '';
+      pbCover.className = `art ph-${track?.ph || 1}${hasCover ? '' : ' is-empty'}`;
+      pbCover.innerHTML = hasCover ? `<img src="${track.cover}" alt="" decoding="async">` : '';
     }
     if (pbFav) {
       pbFav.setAttribute('aria-pressed', String(isFav));
@@ -78,12 +100,8 @@ export function initPlayerBar(handlers) {
     if (npTitle) npTitle.textContent = track ? track.title : t('player.noTrack');
     if (npSub) npSub.textContent = track ? `${track.artist}${track.album ? ` · ${track.album}` : ''}` : '';
     if (npCover) {
-      npCover.className = `art ph-${track?.ph || 1} np-cover`;
-      npCover.innerHTML = track?.cover ? `<img src="${track.cover}" alt="">` : '';
-    }
-    if (npBg) {
-      npBg.className = `np-bg ph-${track?.ph || 1}`;
-      npBg.style.backgroundImage = track?.cover ? `url("${track.cover}")` : '';
+      npCover.className = `art ph-${track?.ph || 1} np-cover${hasCover ? '' : ' is-empty'}`;
+      npCover.innerHTML = hasCover ? `<img src="${track.cover}" alt="" decoding="sync">` : getEmptyCoverMarkup(track);
     }
     if (npFile) {
       npFile.textContent = track
@@ -91,20 +109,64 @@ export function initPlayerBar(handlers) {
         : '';
     }
 
+    // Coalesce heavy full-screen blurred background swaps during rapid skipping
+    if (bgTimer) clearTimeout(bgTimer);
+    bgTimer = setTimeout(() => {
+      bgTimer = null;
+      if (npBg) {
+        npBg.className = `np-bg ph-${track?.ph || 1}`;
+        npBg.style.backgroundImage = track?.cover ? `url("${track.cover}")` : '';
+      }
+    }, 90);
+
+    // Coalesce OS MediaSession IPC calls (can stall main thread on rapid skips)
+    if (mediaSessionTimer) clearTimeout(mediaSessionTimer);
     if ('mediaSession' in navigator && track) {
-      navigator.mediaSession.metadata = new MediaMetadata({
-        title: track.title,
-        artist: track.artist,
-        album: track.album || '',
-        artwork: track.cover ? [{ src: track.cover }] : []
-      });
+      mediaSessionTimer = setTimeout(() => {
+        mediaSessionTimer = null;
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: track.title,
+          artist: track.artist,
+          album: track.album || '',
+          artwork: track.cover ? [{ src: track.cover }] : []
+        });
+      }, 160);
     }
   };
+
+  let pendingDir = 1;
+  let activeCoverAnim = null;
+  let activeMetaAnim = null;
+  let activeStageAnim = null;
+  let activeGhost = null;
+  let activeGhostAnim = null;
+  let animGen = 0;
+  bus.on('track:switch-dir', ({ dir }) => {
+    pendingDir = dir < 0 ? -1 : 1;
+  });
+
+  const killGhost = () => {
+    if (activeGhostAnim) {
+      activeGhostAnim.onfinish = null;
+      activeGhostAnim.oncancel = null;
+      activeGhostAnim.cancel();
+      activeGhostAnim = null;
+    }
+    if (activeGhost) {
+      activeGhost.remove();
+      activeGhost = null;
+    }
+  };
+
+  let lastSwitchAt = 0;
 
   const updateTrackMeta = () => {
     const track = store.getCurrentTrack();
     const isFav = track ? store.get('favorites').has(track.id) : false;
     const npEl = document.querySelector('.np');
+    const now = performance.now();
+    const isRapidBurst = now - lastSwitchAt < 110;
+    lastSwitchAt = now;
     const isSwitchingTrack = Boolean(
       track && lastTrackId && track.id !== lastTrackId &&
       npEl && npEl.classList.contains('open') &&
@@ -113,19 +175,114 @@ export function initPlayerBar(handlers) {
     lastTrackId = track?.id || null;
 
     if (!isSwitchingTrack) {
+      killGhost();
+      if (npEl) delete npEl.dataset.animating;
       applyTrackDom(track, isFav);
       return;
     }
 
-    if (switchTimer) clearTimeout(switchTimer);
-    npEl.classList.add('is-switching');
-    switchTimer = setTimeout(() => {
-      applyTrackDom(track, isFav);
-      requestAnimationFrame(() => {
-        npEl.classList.remove('is-switching');
-      });
-      switchTimer = null;
-    }, 190);
+    const gen = ++animGen;
+    const dir = pendingDir; // 1 = next (glide left), -1 = prev (glide right)
+    pendingDir = 1;
+
+    const coverEl = document.getElementById('np-cover');
+    const coverWrap = coverEl?.parentElement;
+    const metaEl = npEl.querySelector('.np-meta');
+    const stageEl = npEl.querySelector('.np-stage');
+    const lyricsHidden = npEl.classList.contains('lyrics-hidden');
+
+    // 1. Replace any prior ghost so at most 1 outgoing layer exists (skip ghost on rapid-fire bursts)
+    killGhost();
+    if (!isRapidBurst && coverEl && coverWrap) {
+      const ghost = document.createElement('div');
+      ghost.className = `${coverEl.className.replace(/\bnp-cover\b/g, '').trim()} np-cover-ghost`;
+      ghost.innerHTML = coverEl.innerHTML;
+      ghost.setAttribute('aria-hidden', 'true');
+      coverWrap.appendChild(ghost);
+      activeGhost = ghost;
+    }
+
+    // 2. Cancel prior in-flight animations cleanly (zero race conditions)
+    if (activeCoverAnim) { activeCoverAnim.onfinish = null; activeCoverAnim.oncancel = null; activeCoverAnim.cancel(); activeCoverAnim = null; }
+    if (activeMetaAnim) { activeMetaAnim.cancel(); activeMetaAnim = null; }
+    if (activeStageAnim) { activeStageAnim.cancel(); activeStageAnim = null; }
+
+    // 3. Instant DOM swap — zero waiting, zero blank frame on rapid clicks
+    applyTrackDom(track, isFav);
+
+    const enterEase = 'cubic-bezier(0.22, 1, 0.36, 1)';
+    const exitEase = 'cubic-bezier(0.25, 0.46, 0.45, 0.94)';
+
+    // 4. Outgoing ghost slides horizontally and dissolves (never moves vertically)
+    if (activeGhost) {
+      const g = activeGhost;
+      const endX = dir > 0 ? -28 : 28;
+      const gAnim = g.animate(
+        [
+          { transform: 'translate3d(0, 0, 0) scale(1)', opacity: 1 },
+          { transform: `translate3d(${endX}px, 0, 0) scale(0.96)`, opacity: 0 }
+        ],
+        { duration: 200, easing: exitEase, fill: 'forwards' }
+      );
+      activeGhostAnim = gAnim;
+      const done = () => {
+        if (activeGhost === g) {
+          activeGhost = null;
+          activeGhostAnim = null;
+        }
+        g.remove();
+      };
+      gAnim.onfinish = done;
+      gAnim.oncancel = done;
+    }
+
+    // 5. Incoming cover glides horizontally into dead center (iOS butter curve)
+    if (coverEl) {
+      npEl.dataset.animating = '1';
+      coverEl.style.transform = '';
+      coverEl.style.opacity = '';
+      const inX = isRapidBurst ? (dir > 0 ? 18 : -18) : (dir > 0 ? 30 : -30);
+      const startOpacity = isRapidBurst ? 0.72 : 0.42;
+      const cAnim = coverEl.animate(
+        [
+          { transform: `translate3d(${inX}px, 0, 0) scale(0.965)`, opacity: startOpacity },
+          { transform: 'translate3d(0, 0, 0) scale(1)', opacity: 1 }
+        ],
+        { duration: isRapidBurst ? 180 : 250, easing: enterEase }
+      );
+      activeCoverAnim = cAnim;
+      const clearAnim = () => {
+        if (gen === animGen) {
+          activeCoverAnim = null;
+          delete npEl.dataset.animating;
+        }
+      };
+      cAnim.onfinish = clearAnim;
+      cAnim.oncancel = clearAnim;
+    }
+
+    // 6. Subtle horizontal micro-glide for title & artist (works identically w/ lyrics open or closed)
+    if (metaEl) {
+      const mX = dir > 0 ? 18 : -18;
+      activeMetaAnim = metaEl.animate(
+        [
+          { transform: `translate3d(${mX}px, 0, 0)`, opacity: 0.45 },
+          { transform: 'translate3d(0, 0, 0)', opacity: 1 }
+        ],
+        { duration: 240, easing: enterEase }
+      );
+    }
+
+    // 7. Gentle opacity fade on lyrics stage only when visible
+    if (stageEl && !lyricsHidden) {
+      activeStageAnim = stageEl.animate(
+        [
+          { opacity: 0.48 },
+          { opacity: 1 }
+        ],
+        { duration: 220, easing: enterEase }
+      );
+    }
   };
 
   // Cached DOM references & last formatted timestamps to avoid layout/text churn per frame
@@ -268,6 +425,10 @@ export function initPlayerBar(handlers) {
   bus.on('state:isPlaying', updatePlayBtns);
   bus.on('state:currentTrackId', updateTrackMeta);
   bus.on('state:favorites', updateTrackMeta);
+  bus.on('settings:changed', () => {
+    const tr = store.getCurrentTrack();
+    if (tr && !tr.cover) applyTrackDom(tr, store.get('favorites').has(tr.id));
+  });
   bus.on('state:shuffle', (on) => {
     document.querySelectorAll('.js-shuffle').forEach((b) => {
       b.setAttribute('aria-pressed', String(on));

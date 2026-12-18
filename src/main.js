@@ -1,14 +1,23 @@
 import { store } from './core/store.js';
 import { bus } from './core/eventBus.js';
-import { debounce, generateId, hashToPlaceholder, stripExtension } from './core/utils.js';
+import { debounce, generateId, hashToPlaceholder } from './core/utils.js';
+import {
+  supportsNativeDirectoryPicker,
+  pickNativeFolder,
+  walkDirectoryHandle,
+  collectDroppedEntries,
+  streamImportEntries,
+  resolveTrackBlob,
+  embedLyricsIntoTrackFile
+} from './core/importer.js';
 import { t } from './i18n/index.js';
 import { db } from './storage/db.js';
 import { audioEngine } from './audio/engine.js';
-import { parseAudioFileTags } from './audio/tags.js';
 import { createDemoTrackBlob, DEMO_LRC } from './audio/demoSynth.js';
-import { parseLyrics } from './lyrics/parser.js';
+import { parseLyrics, serializeToLrc } from './lyrics/parser.js';
 import { LyricsController } from './lyrics/controller.js';
 import { fetchBestLyricsFromLrclib } from './lyrics/lrclib.js';
+import { translateLyricsLines, interleaveLyricsWithTranslation } from './lyrics/translator.js';
 import { renderViews, bindViewEvents } from './ui/renderer.js';
 import { initPlayerBar } from './ui/playerBar.js';
 import { initRightPanel } from './ui/rightPanel.js';
@@ -20,125 +29,169 @@ import { showToast } from './ui/toast.js';
 
 /**
  * ODINE — Application Bootstrap & Orchestrator
+ * · Streaming, non-blocking batch importer with native File System Access API folders
+ * · Auto-translation of synced/plain lyrics with IndexedDB caching
+ * · One-click direct MP3 lyric embedding (writes in-place when handle is writable)
  */
 
-const AUDIO_EXT_RE = /\.(mp3|flac|ogg|opus|wav|m4a|aac|webm)$/i;
-const LRC_EXT_RE = /\.lrc$/i;
-
-// Keep session-only blobs in memory when autoSaveBlobs is disabled
+// Keep session-only blobs in memory when autoSaveBlobs is disabled or handle-backed
 const memoryBlobs = new Map();
 
-async function getTrackDuration(blob) {
-  return new Promise((resolve) => {
-    const temp = new Audio();
-    const url = URL.createObjectURL(blob);
-    const cleanup = (dur) => {
-      URL.revokeObjectURL(url);
-      resolve(Number.isFinite(dur) ? dur : 0);
-    };
-    temp.addEventListener('loadedmetadata', () => cleanup(temp.duration));
-    temp.addEventListener('error', () => cleanup(0));
-    temp.src = url;
-  });
+let activeImportController = null;
+let importHideTimer = null;
+
+function setImportProgressUI({ open, done = 0, total = 0, text = null }) {
+  const bar = document.getElementById('import-progress');
+  const label = document.getElementById('import-progress-text');
+  const fill = document.getElementById('import-progress-fill');
+  if (!bar) return;
+
+  if (importHideTimer) {
+    clearTimeout(importHideTimer);
+    importHideTimer = null;
+  }
+
+  if (!open) {
+    bar.classList.remove('open');
+    bar.setAttribute('aria-hidden', 'true');
+    return;
+  }
+
+  bar.classList.add('open');
+  bar.setAttribute('aria-hidden', 'false');
+  const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 8;
+  if (fill) fill.style.width = `${pct}%`;
+  if (label) label.textContent = text || t('toasts.importing', { done, total });
+}
+
+async function runStreamingImport(entries) {
+  if (!entries || !entries.length) return;
+
+  // Cancel any prior import gracefully before starting a new one
+  if (activeImportController) {
+    activeImportController.abort();
+  }
+  const controller = new AbortController();
+  activeImportController = controller;
+
+  let startedPlayback = Boolean(store.get('currentTrackId'));
+  const pendingTracks = [];
+  let batchFlushTimer = null;
+  let flushedOnce = false;
+
+  const flushPendingTracks = () => {
+    if (batchFlushTimer) {
+      clearTimeout(batchFlushTimer);
+      batchFlushTimer = null;
+    }
+    if (!pendingTracks.length) return;
+    const chunk = pendingTracks.splice(0, pendingTracks.length);
+    const nextTracks = [...store.get('tracks'), ...chunk];
+    store.set('tracks', nextTracks);
+
+    const q = store.get('queue');
+    const qSet = new Set(q);
+    let qChanged = false;
+    const nextQ = [...q];
+    for (const tr of chunk) {
+      if (!qSet.has(tr.id)) {
+        qSet.add(tr.id);
+        nextQ.push(tr.id);
+        qChanged = true;
+      }
+    }
+    if (qChanged) store.set('queue', nextQ);
+
+    if (!startedPlayback && chunk[0]) {
+      startedPlayback = true;
+      playTrack(chunk[0].id, false).catch(() => {});
+    }
+  };
+
+  setImportProgressUI({ open: true, done: 0, total: entries.length });
+
+  try {
+    const result = await streamImportEntries(entries, {
+      existingTracks: store.get('tracks'),
+      autoSaveBlobs: store.get('settings').autoSaveBlobs,
+      memoryBlobs,
+      signal: controller.signal,
+      onProgress: ({ processed, total }) => {
+        setImportProgressUI({ open: true, done: processed, total });
+      },
+      onBatch: (batchTracks) => {
+        if (!batchTracks.length) return;
+        pendingTracks.push(...batchTracks);
+        if (!flushedOnce) {
+          flushedOnce = true;
+          flushPendingTracks();
+        } else if (!batchFlushTimer) {
+          batchFlushTimer = setTimeout(flushPendingTracks, 450);
+        }
+      },
+      onLrcOnly: async (rawText) => {
+        const curTrack = store.getCurrentTrack();
+        if (curTrack) {
+          await attachLyricsToTrack(curTrack.id, rawText, 'sidecar-lrc');
+          showToast(t('toasts.lrcAttached', { title: curTrack.title }));
+        }
+      }
+    });
+
+    flushPendingTracks();
+
+    if (result.cancelled) {
+      showToast(t('toasts.importCancelled', { count: result.imported }));
+    } else if (result.imported === 0 && result.skipped > 0) {
+      showToast(t('toasts.importAllSkipped', { skipped: result.skipped }));
+    } else if (result.imported > 0 && result.skipped > 0) {
+      showToast(t('toasts.importSkipped', { count: result.imported, skipped: result.skipped }));
+    } else if (result.imported > 0) {
+      showToast(t('toasts.importDone', { count: result.imported }));
+    }
+  } finally {
+    flushPendingTracks();
+    if (activeImportController === controller) {
+      activeImportController = null;
+      importHideTimer = setTimeout(() => setImportProgressUI({ open: false }), 1100);
+    }
+  }
 }
 
 async function importFiles(fileList) {
   const files = Array.from(fileList || []);
   if (!files.length) return;
+  const entries = files.map((file) => ({
+    file,
+    handle: null,
+    relPath: file.webkitRelativePath || file.name
+  }));
+  await runStreamingImport(entries);
+}
 
-  const audioFiles = files.filter((f) => f.type.startsWith('audio/') || AUDIO_EXT_RE.test(f.name));
-  const lrcFiles = files.filter((f) => LRC_EXT_RE.test(f.name));
+async function openNativeOrFallbackFolder(folderInput) {
+  if (supportsNativeDirectoryPicker()) {
+    try {
+      const dirHandle = await pickNativeFolder();
+      if (!dirHandle) return; // user cancelled picker
 
-  const lrcByBase = new Map();
-  for (const lrcFile of lrcFiles) {
-    const base = stripExtension(lrcFile.name).toLowerCase();
-    lrcByBase.set(base, await lrcFile.text());
-  }
-
-  // If user dropped ONLY an .lrc file and a track is playing, attach it directly
-  if (!audioFiles.length && lrcFiles.length) {
-    const curTrack = store.getCurrentTrack();
-    if (curTrack) {
-      const text = await lrcFiles[0].text();
-      await attachLyricsToTrack(curTrack.id, text, 'sidecar-lrc');
-      showToast(t('toasts.lrcAttached', { title: curTrack.title }));
-    }
-    return;
-  }
-
-  const autoSave = store.get('settings').autoSaveBlobs;
-  const newTracks = [];
-
-  for (const file of audioFiles) {
-    const tags = await parseAudioFileTags(file).catch(() => ({}));
-    const duration = await getTrackDuration(file);
-    const baseName = stripExtension(file.name);
-    const id = generateId('trk');
-
-    // Priority: sidecar .lrc > embedded SYLT > FLAC SYNCEDLYRICS > embedded USLT
-    let rawLyrics = null;
-    let lyricSource = null;
-    let parsedLyrics = null;
-
-    if (lrcByBase.has(baseName.toLowerCase())) {
-      rawLyrics = lrcByBase.get(baseName.toLowerCase());
-      lyricSource = 'sidecar-lrc';
-      parsedLyrics = parseLyrics(rawLyrics, lyricSource);
-    } else if (tags.sylt && tags.sylt.length) {
-      lyricSource = 'embedded-sylt';
-      parsedLyrics = parseLyrics(tags.sylt, lyricSource);
-      rawLyrics = JSON.stringify(tags.sylt);
-    } else if (tags.syncedLyrics) {
-      rawLyrics = tags.syncedLyrics;
-      lyricSource = 'embedded-flac';
-      parsedLyrics = parseLyrics(rawLyrics, lyricSource);
-    } else if (tags.uslt) {
-      rawLyrics = tags.uslt;
-      lyricSource = tags.format === 'FLAC' ? 'embedded-flac' : 'embedded-uslt';
-      parsedLyrics = parseLyrics(rawLyrics, lyricSource);
-    }
-
-    const track = {
-      id,
-      title: tags.title || baseName,
-      artist: tags.artist || 'Unknown Artist',
-      album: tags.album || '',
-      year: tags.year || '',
-      duration,
-      format: tags.format || file.name.split('.').pop().toUpperCase(),
-      sampleRate: tags.sampleRate || 0,
-      cover: tags.cover || null,
-      ph: hashToPlaceholder(tags.title || baseName),
-      lyricFormat: parsedLyrics?.format || null,
-      addedAt: Date.now()
-    };
-
-    await db.saveTrack(track);
-    if (autoSave) {
-      await db.saveBlob(id, file);
-    } else {
-      memoryBlobs.set(id, file);
-    }
-    if (parsedLyrics && rawLyrics) {
-      await db.saveLyrics(id, rawLyrics, lyricSource, parsedLyrics.format);
-    }
-    newTracks.push(track);
-  }
-
-  if (newTracks.length) {
-    const allTracks = [...store.get('tracks'), ...newTracks];
-    store.set('tracks', allTracks);
-    const q = [...store.get('queue')];
-    for (const tr of newTracks) {
-      if (!q.includes(tr.id)) q.push(tr.id);
-    }
-    store.set('queue', q);
-    showToast(t('toasts.imported', { count: newTracks.length }));
-
-    if (!store.get('currentTrackId')) {
-      await playTrack(newTracks[0].id);
+      // Show immediate scanning state while walking subdirectories lazily
+      setImportProgressUI({ open: true, done: 0, total: 0, text: t('toasts.importing', { done: 0, total: '…' }) });
+      const entries = [];
+      for await (const rec of walkDirectoryHandle(dirHandle, dirHandle.name)) {
+        entries.push(rec);
+      }
+      if (!entries.length) {
+        setImportProgressUI({ open: false });
+        return;
+      }
+      await runStreamingImport(entries);
+      return;
+    } catch {
+      // Fall back to classic folder input if API throws unexpectedly
     }
   }
+  folderInput?.click();
 }
 
 async function attachLyricsToTrack(trackId, rawText, source = 'sidecar-lrc') {
@@ -151,6 +204,7 @@ async function attachLyricsToTrack(trackId, rawText, source = 'sidecar-lrc') {
   const tr = updated.find((x) => x.id === trackId);
   if (tr) await db.saveTrack(tr);
   if (trackId === store.get('currentTrackId')) {
+    store.set('lyricsTranslation', null);
     store.set('lyrics', parsed);
   }
 }
@@ -174,21 +228,139 @@ async function fetchFromLrclib(trackId, { silent = false } = {}) {
   });
 
   if (!result) {
-    if (!silent) showToast(t('toasts.lrclibNotFound'));
+    if (!silent && trackId === store.get('currentTrackId')) showToast(t('toasts.lrclibNotFound'));
     return false;
   }
 
-  await attachLyricsToTrack(trackId, result.raw, 'lrclib');
-  showToast(t('toasts.lrclibFound', { format: result.format === 'synced' ? t('table.synced') : t('table.plain') }));
+  // Discard toast/UI update if user already skipped past this track
+  await attachLyricsToTrack(trackId, result.raw, result.source || 'lrclib');
+  if (!silent && trackId === store.get('currentTrackId')) {
+    showToast(t('toasts.lrclibFound', { format: result.format === 'synced' ? t('table.synced') : t('table.plain') }));
+  }
   return true;
 }
 
-async function loadLyricsForTrack(trackId) {
+async function toggleTranslateLyrics() {
+  const lyrics = store.get('lyrics');
+  const trackId = store.get('currentTrackId');
+  if (!lyrics || !lyrics.lines?.length || !trackId) {
+    showToast(t('panel.noLyricsTitle'));
+    return;
+  }
+
+  // Toggle off if already visible
+  if (store.get('showTranslation')) {
+    store.set('showTranslation', false);
+    return;
+  }
+
+  // If already fetched for this track, just reveal immediately
+  if (Array.isArray(store.get('lyricsTranslation')) && store.get('lyricsTranslation').length === lyrics.lines.length) {
+    store.set('showTranslation', true);
+    return;
+  }
+
+  const targetLang = store.get('settings').lyricTranslateLang || 'fa';
+  const btns = document.querySelectorAll('[data-action="translate-lyrics"]');
+  btns.forEach((b) => b.classList.add('is-loading'));
+  showToast(t('panel.translating'));
+
+  try {
+    const res = await translateLyricsLines(trackId, lyrics.lines, targetLang);
+    // Ensure track didn't change while translating
+    if (store.get('currentTrackId') !== trackId) return;
+    store.set('lyricsTranslation', res.lines);
+    store.set('showTranslation', true);
+  } catch (err) {
+    if (err?.message === 'offline') {
+      showToast(t('toasts.translateOffline'));
+    } else {
+      showToast(t('toasts.translateError'));
+    }
+  } finally {
+    btns.forEach((b) => b.classList.remove('is-loading'));
+  }
+}
+
+async function embedCurrentLyrics() {
+  const track = store.getCurrentTrack();
+  const lyrics = store.get('lyrics');
+  if (!track) {
+    showToast(t('studio.noTrack'));
+    return;
+  }
+  if (!lyrics || !lyrics.lines?.length) {
+    showToast(t('panel.noLyricsTitle'));
+    return;
+  }
+  if ((track.format || '').toUpperCase() !== 'MP3') {
+    showToast(t('studio.embedNotMp3'));
+    return;
+  }
+
+  const translation = store.get('lyricsTranslation');
+  const { lines: exportLines, bilingual } = interleaveLyricsWithTranslation(lyrics.lines, translation);
+
+  const lrc = serializeToLrc(exportLines, {
+    title: track.title,
+    artist: track.artist,
+    album: track.album
+  });
+  const targetLang = store.get('settings').lyricTranslateLang || 'fa';
+  const langCode = bilingual
+    ? (targetLang === 'fa' ? 'fas' : 'eng')
+    : (store.get('settings').lang === 'fa' ? 'fas' : 'eng');
+
+  try {
+    let audioSnap = null;
+    const isPlayingTarget = track.id === store.get('currentTrackId');
+    const res = await embedLyricsIntoTrackFile(track, lrc, exportLines, langCode, memoryBlobs, {
+      onBeforeWrite: () => {
+        if (isPlayingTarget) audioSnap = audioEngine.captureAndReleaseSrc();
+      },
+      onAfterWrite: async (newBlob) => {
+        if (isPlayingTarget && audioSnap) {
+          const restoreBlob = newBlob || await resolveTrackBlob(track.id, memoryBlobs);
+          await audioEngine.restoreAfterRelease(restoreBlob, audioSnap);
+        }
+      }
+    });
+    await db.saveLyrics(track.id, lrc, 'embedded-uslt', lyrics.format || 'plain');
+    if (res.mode === 'disk') {
+      showToast(t('studio.embedDiskSuccess'));
+    } else {
+      showToast(res.reason ? `${t('studio.embedSuccess')} (${res.reason})` : t('studio.embedSuccess'));
+    }
+  } catch {
+    showToast(t('studio.embedNotMp3'));
+  }
+}
+
+let lrclibDebounceTimer = null;
+let playRequestId = 0;
+
+async function loadLyricsForTrack(trackId, reqId) {
+  if (lrclibDebounceTimer) {
+    clearTimeout(lrclibDebounceTimer);
+    lrclibDebounceTimer = null;
+  }
+  store.set('lyricsTranslation', null);
+  store.set('showTranslation', false);
+
   const rec = await db.getLyrics(trackId);
+  // Stale check: user already skipped to another track
+  if (reqId !== playRequestId) return;
+
   if (!rec) {
     store.set('lyrics', null);
     if (store.get('settings').autoFetchLrclib !== false && navigator.onLine) {
-      fetchFromLrclib(trackId, { silent: true }).catch(() => {});
+      // Only fetch online lyrics after user settles on this track for 350ms
+      lrclibDebounceTimer = setTimeout(() => {
+        lrclibDebounceTimer = null;
+        if (reqId === playRequestId && store.get('currentTrackId') === trackId) {
+          fetchFromLrclib(trackId, { silent: true }).catch(() => {});
+        }
+      }, 350);
     }
     return;
   }
@@ -201,17 +373,49 @@ async function loadLyricsForTrack(trackId) {
   store.set('lyrics', parseLyrics(rec.raw, rec.source));
 }
 
-async function playTrack(trackId, autoplay = true) {
-  const track = store.get('tracks').find((tr) => tr.id === trackId);
-  if (!track) return;
+let pendingLoadTimer = null;
+let recentSaveTimer = null;
+let lastPlayClickMs = 0;
 
-  let blob = memoryBlobs.get(trackId) || await db.getBlob(trackId);
+async function commitTrackLoad(track, trackId, autoplay, reqId) {
+  if (reqId !== playRequestId) return;
+
+  // Start cached lyrics lookup (online LRCLIB fetch is further debounced 350ms)
+  loadLyricsForTrack(trackId, reqId);
+
+  // Resolve audio blob asynchronously — cancel if user already skipped ahead!
+  let blob = await resolveTrackBlob(trackId, memoryBlobs);
+  if (reqId !== playRequestId) return;
+
   if (!blob && track.isDemo) {
     blob = createDemoTrackBlob();
     memoryBlobs.set(trackId, blob);
   }
-  if (!blob) return;
+  if (!blob || reqId !== playRequestId) return;
 
+  await audioEngine.transitionToBlob(blob, {
+    autoplay,
+    fadeOutMs: 100,
+    fadeInMs: 200
+  });
+}
+
+async function playTrack(trackId, autoplay = true) {
+  const track = store.get('tracks').find((tr) => tr.id === trackId);
+  if (!track) return;
+
+  const nowMs = performance.now();
+  const isRapidBurst = (nowMs - lastPlayClickMs) < 180;
+  lastPlayClickMs = nowMs;
+
+  const reqId = ++playRequestId;
+  if (pendingLoadTimer) {
+    clearTimeout(pendingLoadTimer);
+    pendingLoadTimer = null;
+  }
+
+  // 1. Update UI state SYNCHRONOUSLY (0ms latency — feels like swiping pre-loaded cards!)
+  store.set('activeLyricIndex', -1);
   store.set('currentTrackId', trackId);
   store.set('currentTime', 0);
   store.set('duration', track.duration || 0);
@@ -222,19 +426,24 @@ async function playTrack(trackId, autoplay = true) {
     store.set('queue', [...q, trackId]);
   }
 
-  // Update recent history
+  // Update recent history in memory; debounce IndexedDB write
   const recents = [trackId, ...store.get('recentIds').filter((id) => id !== trackId)].slice(0, 12);
   store.set('recentIds', recents);
-  db.setMeta('recentIds', recents);
+  if (recentSaveTimer) clearTimeout(recentSaveTimer);
+  recentSaveTimer = setTimeout(() => {
+    recentSaveTimer = null;
+    db.setMeta('recentIds', recents);
+  }, 500);
 
-  // Run lyrics lookup in parallel with the classy audio fade-out/swap/fade-in
-  const lyricsPromise = loadLyricsForTrack(trackId);
-  await audioEngine.transitionToBlob(blob, {
-    autoplay,
-    fadeOutMs: 260,
-    fadeInMs: 380
-  });
-  await lyricsPromise;
+  // 2. Normal single click -> load immediately (0ms). Rapid burst -> coalesce 90ms so audio/IDB never thrashes!
+  if (isRapidBurst) {
+    pendingLoadTimer = setTimeout(() => {
+      pendingLoadTimer = null;
+      commitTrackLoad(track, trackId, autoplay, reqId);
+    }, 90);
+  } else {
+    commitTrackLoad(track, trackId, autoplay, reqId);
+  }
 }
 
 async function togglePlay() {
@@ -277,6 +486,7 @@ function nextTrack(auto = false) {
     if (repeat === 'all' || !auto) idx = 0;
     else return;
   }
+  bus.emit('track:switch-dir', { dir: 1 });
   playTrack(q[idx], true);
 }
 
@@ -289,6 +499,7 @@ function prevTrack() {
   if (!q.length) return;
   let idx = q.indexOf(store.get('currentTrackId'));
   idx = idx <= 0 ? q.length - 1 : idx - 1;
+  bus.emit('track:switch-dir', { dir: -1 });
   playTrack(q[idx], true);
 }
 
@@ -339,7 +550,7 @@ async function loadAndPlayDemo() {
       duration: 32,
       format: 'WAV',
       sampleRate: 22050,
-      ph: 1,
+      ph: 2,
       isDemo: true,
       lyricFormat: 'synced',
       addedAt: Date.now()
@@ -384,8 +595,14 @@ async function boot() {
     e.target.value = '';
   });
 
+  // Cancel button on streaming import dock
+  document.getElementById('import-progress-cancel')?.addEventListener('click', () => {
+    activeImportController?.abort();
+  });
+
   // 4. Shared handlers
   const handlers = {
+    memoryBlobs,
     playTrack,
     togglePlay,
     nextTrack: () => nextTrack(false),
@@ -396,10 +613,12 @@ async function boot() {
     setView,
     loadAndPlayDemo,
     openFilePicker: () => fileInput?.click(),
-    openFolderPicker: () => folderInput?.click(),
+    openFolderPicker: () => openNativeOrFallbackFolder(folderInput),
     openLrcPicker: () => lrcInput?.click(),
     openLyricsStudio: (id) => lyricsStudio.open(id),
-    fetchFromLrclib: (id) => fetchFromLrclib(id, { silent: false })
+    fetchFromLrclib: (id) => fetchFromLrclib(id, { silent: false }),
+    toggleTranslateLyrics,
+    embedCurrentLyrics
   };
 
   // 5. Initialize UI Modules
@@ -417,7 +636,6 @@ async function boot() {
     el.addEventListener('click', () => {
       if (el.dataset.view === 'playlists') store.set('activePlaylistId', null);
       setView(el.dataset.view);
-      // On mobile, close slide-up lyrics/queue sheet when navigating to a view
       if (window.innerWidth <= 820) {
         const ws = document.querySelector('.workspace');
         if (ws?.classList.contains('panel-open')) {
@@ -436,7 +654,13 @@ async function boot() {
     el.addEventListener('click', () => fileInput?.click());
   });
   document.querySelectorAll('[data-action="import-folder"]').forEach((el) => {
-    el.addEventListener('click', () => folderInput?.click());
+    el.addEventListener('click', () => openNativeOrFallbackFolder(folderInput));
+  });
+  document.querySelectorAll('[data-action="translate-lyrics"]').forEach((el) => {
+    el.addEventListener('click', () => toggleTranslateLyrics());
+  });
+  document.querySelectorAll('[data-action="embed-lyrics"]').forEach((el) => {
+    el.addEventListener('click', () => embedCurrentLyrics());
   });
   document.querySelectorAll('[data-action="shuffle-all"]').forEach((el) => {
     el.addEventListener('click', () => {
@@ -464,10 +688,17 @@ async function boot() {
     });
   });
 
-  // Sort select
+  // Sort select & List/Collage view mode toggle
   const sortSelect = document.getElementById('songs-sort-select');
   sortSelect?.addEventListener('change', (e) => {
     store.set('sortBy', e.target.value);
+  });
+  document.querySelectorAll('[data-songs-vm]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const mode = btn.dataset.songsVm === 'collage' ? 'collage' : 'list';
+      store.updateSettings({ songsViewMode: mode });
+      renderViews();
+    });
   });
 
   // Search input
@@ -479,7 +710,7 @@ async function boot() {
     }
   }, 140));
 
-  // Drag & Drop anywhere on window
+  // Drag & Drop anywhere on window (with native folder traversal!)
   const dropOverlay = document.getElementById('drop-overlay');
   let dragCounter = 0;
   window.addEventListener('dragenter', (e) => {
@@ -495,12 +726,13 @@ async function boot() {
     dragCounter = Math.max(0, dragCounter - 1);
     if (dragCounter === 0) dropOverlay?.classList.remove('active');
   });
-  window.addEventListener('drop', (e) => {
+  window.addEventListener('drop', async (e) => {
     e.preventDefault();
     dragCounter = 0;
     dropOverlay?.classList.remove('active');
-    if (e.dataTransfer?.files?.length) {
-      importFiles(e.dataTransfer.files);
+    if (e.dataTransfer?.items?.length || e.dataTransfer?.files?.length) {
+      const entries = await collectDroppedEntries(e.dataTransfer);
+      if (entries.length) await runStreamingImport(entries);
     }
   });
 
@@ -508,8 +740,20 @@ async function boot() {
   bus.on('audio:play', () => store.set('isPlaying', true));
   bus.on('audio:pause', () => store.set('isPlaying', false));
   bus.on('audio:ended', () => nextTrack(true));
+  bus.on('audio:loaded', ({ duration }) => {
+    const curId = store.get('currentTrackId');
+    if (!curId || !Number.isFinite(duration) || duration <= 0) return;
+    const tracks = store.get('tracks');
+    const tr = tracks.find((t) => t.id === curId);
+    if (tr && (!tr.duration || Math.abs(tr.duration - duration) > 1)) {
+      const updated = tracks.map((x) => (x.id === curId ? { ...x, duration } : x));
+      store.set('tracks', updated);
+      const saved = updated.find((x) => x.id === curId);
+      if (saved) db.saveTrack(saved).catch(() => {});
+    }
+  });
 
-  // Custom native context menu & disable default browser right-click menu
+  // Custom native context menu
   const ctxMenu = document.getElementById('ctx-menu');
   const closeCtxMenu = () => {
     if (!ctxMenu) return;
@@ -584,6 +828,8 @@ async function boot() {
         audioEngine.pause();
         store.set('currentTrackId', null);
         store.set('lyrics', null);
+        store.set('lyricsTranslation', null);
+        store.set('showTranslation', false);
       }
     }
   });
@@ -637,23 +883,103 @@ async function boot() {
     }
   });
 
-  // 7. Hydrate library from IndexedDB
-  const [tracks, playlists, favArr, recentArr] = await Promise.all([
+  // 7. Hydrate library & exact playback state from IndexedDB
+  const [tracks, playlists, favArr, recentArr, playbackState] = await Promise.all([
     db.getAllTracks(),
     db.getAllPlaylists(),
     db.getMeta('favorites', []),
-    db.getMeta('recentIds', [])
+    db.getMeta('recentIds', []),
+    db.getMeta('playbackState', null)
   ]);
 
-  store.set('favorites', new Set(favArr || []));
-  store.set('recentIds', recentArr || []);
-  store.set('playlists', playlists || []);
-  store.set('tracks', tracks || []);
-  store.set('queue', (tracks || []).map((tr) => tr.id));
+  const safeTracks = tracks || [];
+  const validIds = new Set(safeTracks.map((tr) => tr.id));
+  const safeRecents = (recentArr || []).filter((id) => validIds.has(id));
 
-  if (tracks && tracks.length) {
-    await playTrack(tracks[0].id, false);
+  store.set('favorites', new Set((favArr || []).filter((id) => validIds.has(id))));
+  store.set('recentIds', safeRecents);
+  store.set('playlists', playlists || []);
+  store.set('tracks', safeTracks);
+
+  // Restore exact queue order (keeping valid tracks & appending any newly added ones)
+  let restoredQueue = [];
+  if (Array.isArray(playbackState?.queue) && playbackState.queue.length) {
+    const seen = new Set();
+    for (const id of playbackState.queue) {
+      if (validIds.has(id) && !seen.has(id)) {
+        seen.add(id);
+        restoredQueue.push(id);
+      }
+    }
+    for (const tr of safeTracks) {
+      if (!seen.has(tr.id)) restoredQueue.push(tr.id);
+    }
+  } else {
+    restoredQueue = safeTracks.map((tr) => tr.id);
   }
+  store.set('queue', restoredQueue);
+
+  // Restore last active track & position WITHOUT overwriting recentIds history!
+  const restoreTrackId =
+    playbackState?.trackId && validIds.has(playbackState.trackId)
+      ? playbackState.trackId
+      : (safeRecents[0] && validIds.has(safeRecents[0]) ? safeRecents[0] : (safeTracks[0]?.id || null));
+
+  if (restoreTrackId) {
+    const tr = safeTracks.find((x) => x.id === restoreTrackId);
+    const savedTime = Number(playbackState?.currentTime) || 0;
+    const reqId = ++playRequestId;
+    store.set('activeLyricIndex', -1);
+    store.set('currentTrackId', restoreTrackId);
+    store.set('currentTime', savedTime > 0 ? savedTime : 0);
+    store.set('duration', tr?.duration || 0);
+    loadLyricsForTrack(restoreTrackId, reqId);
+    resolveTrackBlob(restoreTrackId, memoryBlobs).then((blob) => {
+      if (!blob && tr?.isDemo) {
+        blob = createDemoTrackBlob();
+        memoryBlobs.set(restoreTrackId, blob);
+      }
+      if (!blob || reqId !== playRequestId) return;
+      audioEngine.loadBlob(blob);
+      if (savedTime > 0 && tr?.duration && savedTime < tr.duration - 1) {
+        audioEngine.audio.addEventListener('loadedmetadata', () => {
+          try { audioEngine.audio.currentTime = savedTime; } catch { /* ignore */ }
+        }, { once: true });
+      }
+    }).catch(() => {});
+  }
+
+  // Smoothly dismiss the instant boot skeleton now that locale, theme & tracks are ready
+  requestAnimationFrame(() => {
+    delete document.documentElement.dataset.booting;
+    const skel = document.getElementById('app-boot-skeleton');
+    if (skel) setTimeout(() => skel.remove(), 340);
+  });
+
+  // Persist playback state & position smoothly (throttled + on tab close)
+  let lastSavedPosMs = 0;
+  const persistPlaybackState = () => {
+    const trackId = store.get('currentTrackId');
+    if (!trackId) return;
+    db.setMeta('playbackState', {
+      trackId,
+      currentTime: store.get('currentTime') || 0,
+      queue: store.get('queue') || []
+    }).catch(() => {});
+  };
+  bus.on('audio:timeupdate', () => {
+    const now = Date.now();
+    if (now - lastSavedPosMs > 2000) {
+      lastSavedPosMs = now;
+      persistPlaybackState();
+    }
+  });
+  bus.on('state:currentTrackId', persistPlaybackState);
+  bus.on('state:queue', persistPlaybackState);
+  window.addEventListener('beforeunload', persistPlaybackState);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') persistPlaybackState();
+  });
 
   renderViews();
 

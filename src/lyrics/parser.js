@@ -23,12 +23,36 @@ function parseTimeParts(minStr, secStr, fracStr = '0') {
   return mins * 60 + secs + Number(frac) / 1000;
 }
 
+// Leading metadata / credit lines commonly injected at the start of NetEase/QQ/LRCLIB lyrics
+const LEADING_CREDIT_RE = /^(?:作[词詞]|词|詞|作曲|曲|编曲|編曲|制作人?|製作人?|监制|監製|出品人?|混音师?|混音|母带师?|母帶师?|母带|母帶|录音师?|錄音师?|录音|錄音|和声编写?|和聲編寫?|和声|和聲|合声|合聲|配唱制作人?|配唱|音乐总监|音樂總監|声音设计|聲音設計|音频编辑|吉他|电吉他|木吉他|贝斯|贝司|鼓|钢琴|鋼琴|键盘|鍵盤|弦乐|弦樂|萨克斯|统筹|統籌|企划|企劃|发行|發行|唱片|OP|SP|歌词|歌詞|演唱|原唱|翻唱|歌手|艺人|藝人|歌名|专辑|專輯|词曲|詞曲|词\/曲|LRC|Synced\s+by|Lyrics?\s*(?:by)?|Lyricist|Written\s+by|Words?\s*(?:by)?|Composed\s+by|Composer|Music\s+by|Produced\s+by|Producer|Executive\s+Producer|Co-?Producer|Mixed\s+by|Mixing|Mastered\s+by|Mastering|Arranged\s+by|Arranger|Arrangement|Recorded\s+by|Recording|Engineer|Engineered\s+by|Vocals?\s*(?:by)?|Artist|Title|Album|Credit(?:s)?|Source|شاعر|ترانه\s*سرا|آهنگساز|تنظیم(?:\s*کننده)?|میکس(?:\s*و\s*مستر)?|مسترینگ|مستر|خواننده|تهیه\s*کننده|ضبط)\s*[:：]/i;
+
+const MAX_LEADING_CREDIT_SCAN = 16;
+
+function stripLeadingCreditLines(lines) {
+  if (!Array.isArray(lines) || !lines.length) return lines;
+  let start = 0;
+  const limit = Math.min(lines.length, MAX_LEADING_CREDIT_SCAN);
+  while (start < limit) {
+    const txt = (lines[start]?.text || '').trim();
+    if (!txt) {
+      start++;
+      continue;
+    }
+    if (LEADING_CREDIT_RE.test(txt)) {
+      start++;
+      continue;
+    }
+    break;
+  }
+  return start > 0 ? lines.slice(start) : lines;
+}
+
 export function parseLyrics(rawInput, source = 'unknown') {
   if (!rawInput) return null;
 
   // Already a SYLT array from binary tag parser
   if (Array.isArray(rawInput)) {
-    const lines = rawInput
+    let lines = rawInput
       .filter((item) => item && typeof item.text === 'string' && item.text.trim())
       .map((item) => ({
         time: Math.max(0, Number(item.time) || 0),
@@ -36,6 +60,7 @@ export function parseLyrics(rawInput, source = 'unknown') {
         words: null
       }))
       .sort((a, b) => a.time - b.time);
+    lines = stripLeadingCreditLines(lines);
     if (!lines.length) return null;
     return {
       format: 'synced',
@@ -110,23 +135,29 @@ export function parseLyrics(rawInput, source = 'unknown') {
 
   if (timedLines.length > 0) {
     timedLines.sort((a, b) => a.time - b.time);
-    return {
-      format: timedLines.some((l) => l.words) ? 'enhanced' : 'synced',
-      source,
-      offsetMs,
-      meta,
-      lines: timedLines
-    };
+    const cleanedTimed = stripLeadingCreditLines(timedLines);
+    if (cleanedTimed.length > 0) {
+      return {
+        format: cleanedTimed.some((l) => l.words) ? 'enhanced' : 'synced',
+        source,
+        offsetMs,
+        meta,
+        lines: cleanedTimed
+      };
+    }
   }
 
   if (plainLines.length > 0) {
-    return {
-      format: 'plain',
-      source,
-      offsetMs: 0,
-      meta,
-      lines: plainLines
-    };
+    const cleanedPlain = stripLeadingCreditLines(plainLines);
+    if (cleanedPlain.length > 0) {
+      return {
+        format: 'plain',
+        source,
+        offsetMs: 0,
+        meta,
+        lines: cleanedPlain
+      };
+    }
   }
 
   return null;
@@ -170,6 +201,19 @@ export function findActiveLineIndex(lines, timeSec) {
       lo = mid + 1;
     } else {
       hi = mid - 1;
+    }
+  }
+  // When consecutive lines share the exact same timestamp (e.g. bilingual
+  // original + translation), anchor to the first line of that group so the
+  // entire pair highlights and scrolls together.
+  if (ans > 0 && lines[ans].time !== null) {
+    const targetTime = lines[ans].time;
+    while (
+      ans > 0 &&
+      lines[ans - 1].time !== null &&
+      Math.abs(lines[ans - 1].time - targetTime) < 0.02
+    ) {
+      ans--;
     }
   }
   return ans;

@@ -7,27 +7,35 @@ import { findActiveLineIndex } from './parser.js';
  * Uses binary search + offset adjustment and canonical musical-gap detection.
  */
 
-const FADE_OUT_LEAD = 0.85; // fade out gracefully before the next vocal line arrives
-const INTRO_MIN_DURATION = 3.2;
-const INTRO_APPEAR_DELAY = 0.9;
-const BLANK_MIN_GAP = 1.8;
-const BLANK_APPEAR_DELAY = 0.35;
-const LONG_GAP_THRESHOLD = 5.5;
-const LONG_GAP_APPEAR_DELAY = 2.6;
+const FADE_OUT_LEAD = 0.95; // fade out gracefully before the next vocal line arrives
+const INTRO_MIN_DURATION = 4.5;
+const INTRO_APPEAR_DELAY = 1.6;
+const BLANK_MIN_GAP = 4.2;
+const BLANK_APPEAR_DELAY = 2.2;
+const LONG_GAP_THRESHOLD = 10.5;
+const LONG_GAP_APPEAR_DELAY = 6.0;
+
+// Matches musical notes, music emojis, symbols, variation selectors & divider punctuation
+const MUSIC_SYMBOLS_RE = /[\s\u200B-\u200D\uFEFF\uFE0E\uFE0F♪♫♬♩♭♮♯🎵🎶🎼🎧🎤🎙️🎹🎸🥁🎷🎺🎻🪕🪗🪘•·…—–\-~*_()[\]{}|/\\]+/gu;
+// Matches common standalone instrumental cue labels with no actual lyric words
+const INSTRUMENTAL_LABEL_RE = /^[\s(\[{]*(?:instrumental|music|intro|outro|interlude|solo|guitar\s+solo|piano\s+solo|beat|break|موزیک|اینسترومنتال|بی‌کلام|بی\s*کلام)[\s)\]}]*$/i;
 
 export function isBlankLyricLine(line) {
   if (!line || typeof line.text !== 'string') return true;
-  const cleaned = line.text.replace(/[\s\u200B-\u200D\uFEFF]+/g, '');
-  return !cleaned;
+  const trimmed = line.text.trim();
+  if (!trimmed) return true;
+  if (INSTRUMENTAL_LABEL_RE.test(trimmed)) return true;
+  const withoutMusicSymbols = trimmed.replace(MUSIC_SYMBOLS_RE, '');
+  return !withoutMusicSymbols;
 }
 
 /**
  * Single source of truth for musical / instrumental gaps.
  * Rules:
- * 1. Consecutive empty timestamped lines collapse into ONE musical gap.
- * 2. A single empty timestamped line marks a vocal-free gap even if short (>= 1.8s).
- * 3. Long intros before the first lyric (>= 3.2s) form an intro gap.
- * 4. Long spans between two non-empty lines with NO empty timestamp (>= 5.5s) form an interlude gap.
+ * 1. Consecutive empty / music-icon-only timestamped lines collapse into ONE musical gap.
+ * 2. A blank or music-icon-only line marks a vocal-free gap (>= 3.2s) with delayed reveal (~1.85s).
+ * 3. Long intros before the first lyric (>= 4.2s) form an intro gap.
+ * 4. Long spans between two non-empty lines with NO empty timestamp (>= 7.0s) form an interlude gap (~4.2s delay).
  */
 export function computeMusicalGaps(lines, totalDuration = 0) {
   if (!Array.isArray(lines) || !lines.length) return [];
@@ -101,9 +109,11 @@ export function computeMusicalGaps(lines, totalDuration = 0) {
     if (next && !isBlankLyricLine(next) && line.time != null && next.time != null) {
       const gap = next.time - line.time;
       if (gap >= LONG_GAP_THRESHOLD) {
-        const appearAt = line.time + LONG_GAP_APPEAR_DELAY;
+        const wordCount = (line.text || '').trim().split(/\s+/).filter(Boolean).length;
+        const dynamicDelay = Math.max(LONG_GAP_APPEAR_DELAY, Math.min(9.0, 2.8 + wordCount * 0.48));
+        const appearAt = line.time + dynamicDelay;
         const hideAt = next.time - FADE_OUT_LEAD;
-        if (hideAt - appearAt >= 1.0) {
+        if (hideAt - appearAt >= 1.2) {
           gaps.push({
             id: `gap-long-${i}`,
             anchorLineIdx: i,

@@ -8,6 +8,105 @@
   <meta name="description" content="ODINE — Minimal, high-precision client-side PWA music player with embedded synced lyrics and modular Web Audio DSP.">
   <title>ODINE — Music Player</title>
 
+  <!-- Instant pre-paint locale, theme & boot skeleton (prevents raw Persian/English flash) -->
+  <script>
+    (function () {
+      try {
+        var s = JSON.parse(localStorage.getItem('odine_settings') || '{}');
+        var lang = s.lang === 'fa' ? 'fa' : (s.lang === 'en' ? 'en' : 'en');
+        var r = document.documentElement;
+        r.lang = lang;
+        r.dir = lang === 'fa' ? 'rtl' : 'ltr';
+        if (s.theme === 'light' || s.theme === 'dark') r.dataset.theme = s.theme;
+        else if (s.theme === 'system') r.dataset.theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+        if (s.accent) r.dataset.accent = s.accent;
+        r.dataset.booting = 'true';
+      } catch (e) {
+        document.documentElement.dataset.booting = 'true';
+      }
+    })();
+  </script>
+  <style id="boot-skeleton-css">
+    #app-boot-skeleton {
+      position: fixed;
+      inset: 0;
+      z-index: 9999;
+      display: grid;
+      grid-template-columns: 232px minmax(0, 1fr);
+      grid-template-rows: 1fr 78px;
+      background: #101016;
+      opacity: 1;
+      transition: opacity 0.28s cubic-bezier(0.22, 1, 0.36, 1);
+      pointer-events: all;
+    }
+    html[data-theme="light"] #app-boot-skeleton { background: #f4f5f8; }
+    html:not([data-booting="true"]) #app-boot-skeleton { opacity: 0; pointer-events: none; }
+    html[data-booting="true"] > body > *:not(#app-boot-skeleton):not(svg.sprite) { visibility: hidden; }
+    @keyframes bootShimmer {
+      0% { background-position: -220% 0; }
+      100% { background-position: 220% 0; }
+    }
+    .bsk-bar {
+      background: linear-gradient(90deg, rgba(255,255,255,0.045) 25%, rgba(255,255,255,0.095) 50%, rgba(255,255,255,0.045) 75%);
+      background-size: 220% 100%;
+      animation: bootShimmer 1.35s ease-in-out infinite;
+      border-radius: 8px;
+    }
+    html[data-theme="light"] .bsk-bar {
+      background: linear-gradient(90deg, rgba(0,0,0,0.05) 25%, rgba(0,0,0,0.10) 50%, rgba(0,0,0,0.05) 75%);
+      background-size: 220% 100%;
+    }
+    .bsk-side {
+      padding: 20px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      border-inline-end: 1px solid rgba(255,255,255,0.06);
+    }
+    html[data-theme="light"] .bsk-side { border-inline-end-color: rgba(0,0,0,0.07); }
+    .bsk-logo { width: 108px; height: 24px; margin-bottom: 14px; border-radius: 6px; }
+    .bsk-nav { height: 34px; width: 100%; border-radius: 10px; opacity: 0.85; }
+    .bsk-nav.short { width: 76%; }
+    .bsk-main {
+      padding: 18px 28px;
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+      overflow: hidden;
+    }
+    .bsk-top { display: flex; justify-content: space-between; align-items: center; gap: 16px; }
+    .bsk-search { height: 38px; width: min(400px, 52%); border-radius: 999px; }
+    .bsk-actions { display: flex; gap: 10px; }
+    .bsk-pill { height: 34px; width: 34px; border-radius: 999px; }
+    .bsk-title { height: 26px; width: 180px; border-radius: 8px; }
+    .bsk-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(156px, 1fr)); gap: 16px; }
+    .bsk-card { aspect-ratio: 1; border-radius: 14px; }
+    .bsk-rows { display: flex; flex-direction: column; gap: 10px; margin-top: 6px; }
+    .bsk-row { height: 48px; width: 100%; border-radius: 10px; opacity: 0.72; }
+    .bsk-player {
+      grid-column: 1 / -1;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 0 22px;
+      border-top: 1px solid rgba(255,255,255,0.06);
+      gap: 18px;
+    }
+    html[data-theme="light"] .bsk-player { border-top-color: rgba(0,0,0,0.07); }
+    .bsk-pl-left { display: flex; align-items: center; gap: 12px; }
+    .bsk-art { width: 46px; height: 46px; border-radius: 8px; }
+    .bsk-meta { display: flex; flex-direction: column; gap: 6px; }
+    .bsk-line { height: 10px; width: 128px; border-radius: 6px; }
+    .bsk-line.sm { width: 84px; height: 8px; opacity: 0.7; }
+    .bsk-prog { height: 6px; flex: 1; max-width: 460px; border-radius: 999px; }
+    .bsk-vol { height: 28px; width: 110px; border-radius: 999px; }
+    @media (max-width: 820px) {
+      #app-boot-skeleton { grid-template-columns: 1fr; }
+      .bsk-side { display: none; }
+      .bsk-vol { display: none; }
+    }
+  </style>
+
   <link rel="icon" type="image/svg+xml" href="./assets/logo-mark.svg">
   <link rel="apple-touch-icon" href="./assets/logo-mark.svg">
   <link rel="manifest" href="./manifest.webmanifest">
@@ -20,6 +119,49 @@
   <link rel="stylesheet" href="./styles/views.css">
 </head>
 <body>
+
+<div id="app-boot-skeleton" aria-hidden="true">
+  <aside class="bsk-side">
+    <div class="bsk-bar bsk-logo"></div>
+    <div class="bsk-bar bsk-nav"></div>
+    <div class="bsk-bar bsk-nav short"></div>
+    <div class="bsk-bar bsk-nav"></div>
+    <div class="bsk-bar bsk-nav short"></div>
+    <div class="bsk-bar bsk-nav"></div>
+  </aside>
+  <div class="bsk-main">
+    <div class="bsk-top">
+      <div class="bsk-bar bsk-search"></div>
+      <div class="bsk-actions">
+        <div class="bsk-bar bsk-pill"></div>
+        <div class="bsk-bar bsk-pill"></div>
+      </div>
+    </div>
+    <div class="bsk-bar bsk-title"></div>
+    <div class="bsk-grid">
+      <div class="bsk-bar bsk-card"></div>
+      <div class="bsk-bar bsk-card"></div>
+      <div class="bsk-bar bsk-card"></div>
+      <div class="bsk-bar bsk-card"></div>
+    </div>
+    <div class="bsk-rows">
+      <div class="bsk-bar bsk-row"></div>
+      <div class="bsk-bar bsk-row"></div>
+      <div class="bsk-bar bsk-row"></div>
+    </div>
+  </div>
+  <div class="bsk-player">
+    <div class="bsk-pl-left">
+      <div class="bsk-bar bsk-art"></div>
+      <div class="bsk-meta">
+        <div class="bsk-bar bsk-line"></div>
+        <div class="bsk-bar bsk-line sm"></div>
+      </div>
+    </div>
+    <div class="bsk-bar bsk-prog"></div>
+    <div class="bsk-bar bsk-vol"></div>
+  </div>
+</div>
 
 <!-- ══════════════════════════════════════════════════════════════
      SVG ICON SPRITE — Single stroke-based icon source
@@ -39,6 +181,7 @@
   <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.08a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18"/><path d="M6 6l12 12"/></symbol>
   <symbol id="i-chev-left" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></symbol>
+  <symbol id="i-chev-right" viewBox="0 0 24 24"><path d="M9 18l6-6-6-6"/></symbol>
   <symbol id="i-chev-down" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></symbol>
   <symbol id="i-grip" viewBox="0 0 24 24"><path d="M9 6h.01"/><path d="M9 12h.01"/><path d="M9 18h.01"/><path d="M15 6h.01"/><path d="M15 12h.01"/><path d="M15 18h.01"/></symbol>
   <symbol id="i-shuffle" viewBox="0 0 24 24"><path d="M16 3h5v5"/><path d="M4 20 21 3"/><path d="M21 16v5h-5"/><path d="M15 15l6 6"/><path d="M4 4l5 5"/></symbol>
@@ -54,6 +197,8 @@
   <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 21v-7"/><path d="M4 10V3"/><path d="M12 21v-9"/><path d="M12 8V3"/><path d="M20 21v-5"/><path d="M20 12V3"/><path d="M1 14h6"/><path d="M9 8h6"/><path d="M17 16h6"/></symbol>
   <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></symbol>
   <symbol id="i-upload" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5"/><path d="M12 3v12"/></symbol>
+  <symbol id="i-translate" viewBox="0 0 24 24"><path d="M5 8l6 6"/><path d="M4 14l6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="M22 22l-5-10-5 10"/><path d="M14 18h6"/></symbol>
+  <symbol id="i-embed" viewBox="0 0 24 24"><path d="M12 3v11"/><path d="M8 10l4 4 4-4"/><path d="M4 15v3a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-3"/></symbol>
 </svg>
 
 <!-- Hidden File Pickers -->
@@ -105,7 +250,6 @@
         <svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg>
       </button>
 
-      <button class="lang-toggle" type="button" aria-label="Switch language">EN</button>
 
       <button class="icon-btn" type="button" data-action="open-settings" data-i18n-aria="nav.settings" aria-haspopup="dialog" aria-label="Settings">
         <svg class="icon" aria-hidden="true"><use href="#i-settings"/></svg>
@@ -186,7 +330,11 @@
             <p class="view-count t-num" id="home-count"></p>
           </div>
           <div class="view-actions">
-            <button class="btn" type="button" data-action="import-files">
+            <button class="btn" type="button" data-action="import-folder">
+              <svg class="icon" aria-hidden="true"><use href="#i-folder-plus"/></svg>
+              <span data-i18n="nav.importFolder">افزودن پوشه</span>
+            </button>
+            <button class="btn btn-primary" type="button" data-action="import-files">
               <svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>
               <span data-i18n="nav.importFiles">افزودن آهنگ</span>
             </button>
@@ -207,6 +355,14 @@
             <p class="view-count t-num" id="songs-count"></p>
           </div>
           <div class="view-actions">
+            <div class="view-mode-toggle" role="group" aria-label="View mode">
+              <button class="vm-btn active" id="songs-vm-list" type="button" data-songs-vm="list" title="List view">
+                <svg class="icon i-16" aria-hidden="true"><use href="#i-queue"/></svg>
+              </button>
+              <button class="vm-btn" id="songs-vm-collage" type="button" data-songs-vm="collage" title="Collage view">
+                <svg class="icon i-16" aria-hidden="true"><use href="#i-album"/></svg>
+              </button>
+            </div>
             <span class="select-wrap">
               <select class="select" id="songs-sort-select" aria-label="Sort">
                 <option value="title" data-i18n="views.sortTitle">عنوان</option>
@@ -286,6 +442,12 @@
             <span class="p-badge" id="panel-lyrics-src">—</span>
           </div>
           <div class="p-head-actions">
+            <button class="icon-btn" type="button" id="panel-btn-translate" data-action="translate-lyrics" aria-pressed="false" data-i18n-aria="panel.translate" data-i18n-title="panel.translate" aria-label="Auto-translate">
+              <svg class="icon i-16" aria-hidden="true"><use href="#i-translate"/></svg>
+            </button>
+            <button class="icon-btn" type="button" id="panel-btn-embed" data-action="embed-lyrics" data-i18n-aria="panel.embedLyrics" data-i18n-title="panel.embedLyrics" aria-label="Embed lyrics in track">
+              <svg class="icon i-16" aria-hidden="true"><use href="#i-embed"/></svg>
+            </button>
             <button class="icon-btn" type="button" data-action="open-lyrics-studio" data-i18n-aria="nav.lyricsStudio" data-i18n-title="nav.lyricsStudio" aria-label="Lyrics Studio">
               <svg class="icon i-16" aria-hidden="true"><use href="#i-sliders"/></svg>
             </button>
@@ -511,6 +673,21 @@
         <span id="np-lyrics-btn-lbl">لیریک</span>
       </button>
       <span class="np-dock-sep" aria-hidden="true"></span>
+      <button class="np-dock-btn" id="np-translate-btn" type="button" data-action="translate-lyrics" aria-pressed="false" data-i18n-title="panel.translate" title="Auto-translate">
+        <svg class="icon i-16" aria-hidden="true"><use href="#i-translate"/></svg>
+        <span id="np-translate-lbl" data-i18n="panel.translatedBadge">ترجمه</span>
+      </button>
+      <span class="np-dock-sep" aria-hidden="true"></span>
+      <button class="np-dock-btn" id="np-embed-btn" type="button" data-action="embed-lyrics" data-i18n-title="panel.embedLyrics" title="Embed lyrics in track">
+        <svg class="icon i-16" aria-hidden="true"><use href="#i-embed"/></svg>
+        <span id="np-embed-lbl" data-i18n="panel.embedLyrics">ثبت روی آهنگ</span>
+      </button>
+      <span class="np-dock-sep" aria-hidden="true"></span>
+      <button class="np-dock-btn" id="np-studio-btn" type="button" data-action="open-lyrics-studio" data-i18n-title="studio.title" title="Lyrics & Tag Studio">
+        <svg class="icon i-16" aria-hidden="true"><use href="#i-sliders"/></svg>
+        <span data-i18n="studio.dockBtn">Studio & Tags</span>
+      </button>
+      <span class="np-dock-sep" aria-hidden="true"></span>
       <button class="np-dock-btn t-num" id="np-speed-btn" type="button" title="Playback speed">1×</button>
       <span class="np-dock-sep" aria-hidden="true"></span>
       <button class="np-dock-btn t-num" id="np-sleep-btn" type="button" title="Sleep timer">Sleep</button>
@@ -522,47 +699,233 @@
 </div>
 
 <!-- ══════════════════════════════════════════════════════════════
-     LYRICS SYNC STUDIO MODAL (Edit, Tap-Sync, Export LRC, Embed MP3)
+     MERGED LYRICS SYNC STUDIO & COMPREHENSIVE TAG EDITOR
      ══════════════════════════════════════════════════════════════ -->
-<div class="modal" id="lyrics-studio-modal" role="dialog" aria-modal="true" aria-label="Lyrics Studio">
-  <div class="modal-sheet wide">
-    <header class="ms-head">
-      <div>
-        <h2 class="ms-title" data-i18n="studio.title">استودیو لیریک و سینک</h2>
+<div class="modal" id="lyrics-studio-modal" role="dialog" aria-modal="true" aria-label="Lyrics & Tag Studio">
+  <div class="modal-sheet studio-sheet">
+    <!-- Band 1: Header -->
+    <header class="studio-head">
+      <div class="studio-head-main">
+        <div class="studio-title-group">
+          <h2 class="ms-title" data-i18n="studio.title">Lyrics & Tag Studio</h2>
+          <p class="studio-track-meta ell" id="studio-track-label">—</p>
+        </div>
+        <div class="studio-head-right">
+          <span class="studio-stats-badge t-num" id="studio-stats-badge">0/0 synced</span>
+          <div class="studio-tabs" role="tablist">
+            <span class="studio-tab-indicator" id="studio-tab-indicator" aria-hidden="true"></span>
+            <button class="studio-tab active" type="button" role="tab" data-studio-tab="lyrics" data-i18n="studio.tabLyrics">Lyrics & Sync</button>
+            <button class="studio-tab" type="button" role="tab" data-studio-tab="tags" data-i18n="studio.tabTags">Tags & Artwork</button>
+          </div>
+          <button class="icon-btn" type="button" data-action="close-studio" data-i18n-aria="player.close" aria-label="Close">
+            <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>
+          </button>
+        </div>
       </div>
-      <button class="icon-btn" type="button" data-action="close-studio" aria-label="Close">
-        <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>
-      </button>
+
+      <!-- Band 2: Unified Single-Row Playback Transport -->
+      <div class="studio-transport" aria-label="Studio playback controls">
+        <button class="st-play" id="studio-play-btn" type="button" data-i18n-aria="player.play" aria-label="Play / Pause">
+          <svg class="icon i-16" aria-hidden="true"><use href="#i-play"/></svg>
+        </button>
+        <div class="st-btn-group">
+          <button class="st-jump" id="studio-jump-m5" type="button">-5s</button>
+          <button class="st-jump" id="studio-jump-m2" type="button">-2s</button>
+        </div>
+        <div class="studio-seek-wrap">
+          <span class="st-time t-num" id="studio-cur-time">0:00</span>
+          <input class="studio-seek" id="studio-seek" type="range" min="0" max="100" step="0.1" value="0" aria-label="Seek">
+          <span class="st-time t-num" id="studio-dur-time">0:00</span>
+        </div>
+        <div class="st-btn-group">
+          <button class="st-jump" id="studio-jump-p2" type="button">+2s</button>
+          <button class="st-jump" id="studio-jump-p5" type="button">+5s</button>
+        </div>
+        <span class="st-sep" aria-hidden="true"></span>
+        <button class="st-jump st-speed t-num" id="studio-speed-btn" type="button" title="Playback speed">1×</button>
+      </div>
     </header>
 
+    <!-- Band 3: Scrollable Workspace -->
     <div class="studio-body">
-      <div class="studio-toolbar">
-        <span class="set-name" id="studio-track-label" style="font-weight:600">—</span>
-        <div style="display:flex; gap:8px; flex-wrap:wrap;">
-          <button class="btn" id="studio-btn-lrclib" type="button" data-i18n="panel.fetchLrclib">دریافت از LRCLIB</button>
-          <button class="btn" id="studio-btn-tap" type="button" data-i18n="studio.startTap">شروع زمان‌بندی (Space)</button>
-          <button class="btn" id="studio-btn-stamp" type="button" disabled data-i18n="studio.stampLine">ثبت زمان این خط</button>
-          <button class="btn" id="studio-btn-undo" type="button" disabled data-i18n="studio.undoStamp">بازگشت یک خط</button>
+      <!-- TAB 1: LYRICS & SYNC -->
+      <div class="studio-pane active" data-studio-pane="lyrics">
+        <div class="studio-actions-bar">
+          <div class="studio-action-group">
+            <button class="btn" id="studio-btn-lrclib" type="button" data-i18n="panel.fetchLrclib">Fetch from LRCLIB</button>
+            <button class="btn" id="studio-btn-tap" type="button" data-i18n="studio.startTap">Tap-Sync (Space)</button>
+            <button class="btn" id="studio-btn-stamp" type="button" disabled data-i18n="studio.stampLine">Stamp</button>
+            <button class="btn" id="studio-btn-undo" type="button" disabled data-i18n="studio.undoStamp">Undo</button>
+          </div>
+
+          <div class="studio-action-group studio-tools-group">
+            <div class="studio-shift-group" aria-label="Shift timestamps">
+              <span class="studio-shift-lbl" data-i18n="studio.shiftLabel">Shift:</span>
+              <button class="st-mini" type="button" data-shift="-0.5">-0.5s</button>
+              <button class="st-mini" type="button" data-shift="-0.1">-0.1s</button>
+              <button class="st-mini" type="button" data-shift="0.1">+0.1s</button>
+              <button class="st-mini" type="button" data-shift="0.5">+0.5s</button>
+            </div>
+            <button class="st-mini-btn" id="studio-btn-clean-meta" type="button" data-i18n="studio.cleanMeta">Clean LRC tags</button>
+            <button class="st-mini-btn" id="studio-btn-strip-credits" type="button" data-i18n="studio.stripCredits">Strip credits</button>
+            <button class="st-mini-btn" id="studio-btn-find-toggle" type="button" aria-expanded="false" data-i18n="studio.findToggle">Find</button>
+            <button class="st-mini-btn" id="studio-btn-revert" type="button" data-i18n="studio.revert">Revert</button>
+          </div>
         </div>
+
+        <div class="studio-find-bar" id="studio-find-bar" hidden>
+          <input class="studio-find-input" id="studio-find-input" type="text" data-i18n-placeholder="studio.findPlaceholder" placeholder="Find text…">
+          <input class="studio-find-input" id="studio-replace-input" type="text" data-i18n-placeholder="studio.replacePlaceholder" placeholder="Replace with…">
+          <button class="btn" id="studio-btn-replace-all" type="button" data-i18n="studio.replaceAll">Replace all</button>
+        </div>
+
+        <div class="studio-grid">
+          <div class="studio-col">
+            <div class="studio-col-head">
+              <span class="set-label" data-i18n="studio.plainLabel">Raw text or LRC</span>
+              <span class="studio-col-badge t-num" id="studio-raw-count">0 lines</span>
+            </div>
+            <textarea class="studio-textarea" id="studio-textarea" spellcheck="false" data-i18n-placeholder="studio.placeholder" placeholder="…"></textarea>
+          </div>
+          <div class="studio-col">
+            <div class="studio-col-head">
+              <span class="set-label" data-i18n="studio.previewLabel">Timed preview</span>
+              <span class="studio-col-badge" id="studio-meta-badge" hidden></span>
+            </div>
+            <div class="studio-preview" id="studio-preview"></div>
+          </div>
+        </div>
+
+        <footer class="studio-footer">
+          <span class="studio-shortcuts" data-i18n="studio.shortcuts">Space: Stamp · ←/→: ±2s · Backspace: Undo</span>
+          <div class="studio-footer-actions">
+            <button class="btn" id="studio-btn-export" type="button" data-i18n="studio.exportLrc">Export .LRC</button>
+            <button class="btn" id="studio-btn-embed" type="button" data-i18n="studio.embedMp3">Embed in MP3</button>
+            <button class="btn btn-primary" id="studio-btn-save" type="button" data-i18n="studio.saveToLibrary">Save to library</button>
+          </div>
+        </footer>
       </div>
 
-      <p class="studio-hint" data-i18n="studio.hint">حین پخش آهنگ، دکمه Space یا Enter را بزنید تا زمان هر خط به صورت دقیق ثبت شود.</p>
+      <!-- TAB 2: COMPREHENSIVE TAG & ALBUM ART EDITOR -->
+      <div class="studio-pane" data-studio-pane="tags">
+        <div class="tag-editor-grid">
+          <div class="tag-art-col">
+            <div class="tag-art-preview" id="tag-art-preview" tabindex="0"></div>
+            <p class="tag-art-meta t-num" id="tag-art-meta"></p>
+            <input type="file" id="tag-art-input" accept="image/*" hidden>
+            <button class="btn tag-art-primary" id="tag-art-upload" type="button" data-i18n="studio.artUpload">Upload cover</button>
+            <div class="tag-art-online-row">
+              <button class="btn tag-art-fetch" id="tag-art-fetch" type="button" data-i18n="studio.artFetchOnline">Fetch online cover</button>
+              <div class="art-res-toggle" role="group" aria-label="Artwork resolution">
+                <button class="art-res-btn active" type="button" data-art-res="600" data-i18n="studio.artResStd">600px</button>
+                <button class="art-res-btn" type="button" data-art-res="1200" data-i18n="studio.artResHi">1200px</button>
+              </div>
+            </div>
+            <div class="tag-art-actions">
+              <button class="btn" id="tag-art-download" type="button" data-i18n="studio.artDownload">Download</button>
+              <button class="btn" id="tag-art-clear" type="button" data-i18n="studio.artClear">Remove</button>
+            </div>
+          </div>
 
-      <div class="studio-grid">
-        <div class="studio-col">
-          <span class="set-label" data-i18n="studio.plainLabel">متن خام یا LRC</span>
-          <textarea class="studio-textarea" id="studio-textarea" data-i18n-placeholder="studio.placeholder" placeholder="..."></textarea>
-        </div>
-        <div class="studio-col">
-          <span class="set-label" data-i18n="studio.previewLabel">پیش‌نمایش زمان‌بندی</span>
-          <div class="studio-preview" id="studio-preview"></div>
-        </div>
-      </div>
+          <div class="tag-fields-panel">
+            <!-- Card 1: Online Metadata Lookup (Accordion) -->
+            <div class="tag-card tag-lookup-card" id="tag-lookup-card">
+              <button class="tag-card-head tag-acc-toggle" id="tag-lookup-toggle" type="button" aria-expanded="false">
+                <div class="tag-card-title-wrap">
+                  <span class="tag-card-title" data-i18n="studio.lookupTitle">Online metadata lookup</span>
+                  <span class="tag-card-desc" data-i18n="studio.lookupDesc">Fix wrong tags and auto-fill cover art before fetching lyrics</span>
+                </div>
+                <svg class="icon i-16 tag-acc-chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
+              </button>
+              <div class="tag-lookup-row">
+                <input class="tag-input tag-lookup-input" id="tag-lookup-input" type="text" data-i18n-placeholder="studio.lookupPlaceholder" placeholder="Search artist & song name…">
+                <button class="btn tag-lookup-btn" id="tag-lookup-btn" type="button" data-i18n="studio.lookupBtn">Lookup</button>
+              </div>
+              <div class="tag-acc-body" id="tag-lookup-acc" data-open="false">
+                <div class="tag-acc-inner">
+                  <div class="tag-lookup-results" id="tag-lookup-results"></div>
+                </div>
+              </div>
+            </div>
 
-      <div style="display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap;">
-        <button class="btn" id="studio-btn-export" type="button" data-i18n="studio.exportLrc">دانلود فایل LRC</button>
-        <button class="btn" id="studio-btn-embed" type="button" data-i18n="studio.embedMp3">درج داخل MP3 و دانلود</button>
-        <button class="btn btn-primary" id="studio-btn-save" type="button" data-i18n="studio.saveToLibrary">ذخیره در کتابخانه</button>
+            <!-- Card 2: Structured Metadata Form (Mutually Exclusive Accordion) -->
+            <div class="tag-card tag-meta-card is-open" id="tag-meta-card">
+              <button class="tag-card-head tag-acc-toggle" id="tag-meta-toggle" type="button" aria-expanded="true">
+                <span class="tag-card-title" data-i18n="studio.metaCardTitle">Track metadata</span>
+                <svg class="icon i-16 tag-acc-chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
+              </button>
+              <div class="tag-acc-body" id="tag-meta-acc" data-open="true">
+                <div class="tag-acc-inner">
+                  <div class="tag-fields-grid">
+                    <label class="tag-field full">
+                      <span class="tag-lbl" data-i18n="studio.fieldTitle">Title</span>
+                      <input class="tag-input" id="tag-input-title" type="text" data-i18n-placeholder="studio.fieldTitle" placeholder="Title">
+                    </label>
+                    <label class="tag-field">
+                      <span class="tag-lbl" data-i18n="studio.fieldArtist">Artist</span>
+                      <input class="tag-input" id="tag-input-artist" type="text" data-i18n-placeholder="studio.fieldArtist" placeholder="Artist">
+                    </label>
+                    <label class="tag-field">
+                      <span class="tag-lbl" data-i18n="studio.fieldAlbum">Album</span>
+                      <input class="tag-input" id="tag-input-album" type="text" data-i18n-placeholder="studio.fieldAlbum" placeholder="Album">
+                    </label>
+                    <div class="tag-row-3 full">
+                      <label class="tag-field">
+                        <span class="tag-lbl" data-i18n="studio.fieldYear">Year</span>
+                        <input class="tag-input t-num" id="tag-input-year" type="text" maxlength="4" placeholder="2026">
+                      </label>
+                      <label class="tag-field">
+                        <span class="tag-lbl" data-i18n="studio.fieldTrack">Track #</span>
+                        <input class="tag-input t-num" id="tag-input-track" type="text" placeholder="1">
+                      </label>
+                      <label class="tag-field">
+                        <span class="tag-lbl" data-i18n="studio.fieldGenre">Genre</span>
+                        <input class="tag-input" id="tag-input-genre" type="text" placeholder="Pop, Rock…">
+                      </label>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Card 3: Online Covers Gallery (Mutually Exclusive Accordion) -->
+            <div class="tag-card tag-art-card" id="tag-art-card" hidden>
+              <button class="tag-card-head tag-acc-toggle" id="tag-art-toggle" type="button" aria-expanded="false">
+                <span class="tag-card-title" data-i18n="studio.artCardTitle">Online covers</span>
+                <svg class="icon i-16 tag-acc-chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
+              </button>
+              <div class="tag-acc-body" id="tag-art-acc" data-open="false">
+                <div class="tag-acc-inner">
+                  <div class="tag-art-results" id="tag-art-results"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Card 3: Compact File Info Pills -->
+            <div class="tag-info-pills">
+              <div class="tag-info-pill">
+                <span class="tag-info-lbl" data-i18n="studio.infoFormat">Format</span>
+                <span class="tag-info-val t-num" id="tag-info-format">—</span>
+              </div>
+              <div class="tag-info-pill">
+                <span class="tag-info-lbl" data-i18n="studio.infoDuration">Duration</span>
+                <span class="tag-info-val t-num" id="tag-info-duration">—</span>
+              </div>
+              <div class="tag-info-pill">
+                <span class="tag-info-lbl" data-i18n="studio.infoLyrics">Lyrics</span>
+                <span class="tag-info-val" id="tag-info-lyrics">—</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <footer class="studio-footer">
+          <span class="studio-shortcuts" data-i18n="studio.artDropHint">Drop an image here or click Upload</span>
+          <div class="studio-footer-actions">
+            <button class="btn" id="tag-btn-save-lib" type="button" data-i18n="studio.saveTagsLib">Save to library</button>
+            <button class="btn btn-primary" id="tag-btn-write-file" type="button" data-i18n="studio.writeTagsMp3">Write tags, cover & lyrics to MP3</button>
+          </div>
+        </footer>
       </div>
     </div>
   </div>
@@ -679,9 +1042,49 @@
             </span>
           </div>
           <div class="set-row">
+            <span class="set-name" data-i18n="settings.emptyCover">طرح بدون کاور</span>
+            <span class="select-wrap">
+              <select class="select" id="set-empty-cover">
+                <option value="aurora" data-i18n="settings.emptyCovers.aurora">هاله مینیمال</option>
+                <option value="vinyl" data-i18n="settings.emptyCovers.vinyl">صفحه وینیل</option>
+                <option value="wave" data-i18n="settings.emptyCovers.wave">امواج صوتی</option>
+                <option value="monogram" data-i18n="settings.emptyCovers.monogram">تایپوگرافی (حرف اول)</option>
+              </select>
+              <svg class="icon" aria-hidden="true"><use href="#i-chev-down"/></svg>
+            </span>
+          </div>
+          <div class="set-row">
             <span class="set-name" data-i18n="settings.reduceMotion">کاهش انیمیشن‌ها</span>
             <button class="switch" id="set-motion" type="button" role="switch" aria-checked="false"></button>
           </div>
+          <button class="set-row set-nav-row" type="button" data-set-goto="appearance-wallpaper">
+            <div class="set-nav-meta">
+              <span class="set-name" data-i18n="settings.wallpaperTitle">Background wallpaper</span>
+              <p class="set-desc" data-i18n="settings.wallpaperDesc">Choose a geometric pattern, live Canvas scene, or custom image</p>
+            </div>
+            <span class="set-nav-end">
+              <span class="set-nav-val" id="set-wall-current"></span>
+              <svg class="icon i-16 set-nav-chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
+            </span>
+          </button>
+        </section>
+
+        <section class="set-pane set-subpane" data-set-pane="appearance-wallpaper">
+          <div class="set-sub-head">
+            <button class="set-back-btn" type="button" data-set-back="appearance">
+              <svg class="icon i-16 set-back-chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
+              <span data-i18n="settings.appearance">ظاهر</span>
+            </button>
+            <label class="btn" style="cursor:pointer;">
+              <span data-i18n="settings.wallpaperUpload">Upload custom image</span>
+              <input type="file" id="set-wall-upload" accept="image/*" hidden>
+            </label>
+          </div>
+          <div class="set-pane-head">
+            <h3 class="set-pane-title" data-i18n="settings.wallpaperTitle">Background wallpaper</h3>
+            <p class="set-desc" data-i18n="settings.wallpaperDesc">Choose a geometric pattern, live Canvas scene, or custom image</p>
+          </div>
+          <div class="wall-grid" id="set-wall-grid" role="radiogroup" aria-label="Wallpapers"></div>
         </section>
 
         <section class="set-pane" data-set-pane="playback">
@@ -725,11 +1128,38 @@
             <span class="set-name" data-i18n="settings.offsetMs">تاخیر/تقدم لیریک (میلی‌ثانیه)</span>
             <input class="num-input" id="set-offset" type="number" value="0" step="50" min="-5000" max="5000">
           </div>
+          <div class="set-row">
+            <span class="set-name" data-i18n="panel.translate">ترجمه خودکار</span>
+            <span class="select-wrap">
+              <select class="select" id="set-translate-lang" aria-label="Translation language">
+                <option value="fa">فارسی (Persian)</option>
+                <option value="en">English</option>
+                <option value="tr">Türkçe</option>
+                <option value="ar">العربية</option>
+                <option value="de">Deutsch</option>
+                <option value="fr">Français</option>
+              </select>
+              <svg class="icon" aria-hidden="true"><use href="#i-chev-down"/></svg>
+            </span>
+          </div>
         </section>
 
         <section class="set-pane" data-set-pane="library">
           <div class="set-pane-head">
             <h3 class="set-pane-title" data-i18n="settings.library">کتابخانه و PWA</h3>
+          </div>
+          <div class="set-row set-row-stack">
+            <div class="set-perm-head">
+              <div>
+                <span class="set-name" data-i18n="settings.writePermTitle">مجوز ویرایش فایل‌ها (ذخیره مستقیم لیریک)</span>
+                <p class="set-desc" data-i18n="settings.writePermDesc">مرورگر برای ذخیره مستقیم لیریک داخل فایل MP3 اصلی (به‌جای دانلود یک کپی جداگانه) به مجوز ویرایش نیاز دارد. تمام فایل‌های صوتی روی دستگاه شما باقی می‌مانند و هرگز آپلود نمی‌شوند.</p>
+              </div>
+              <button class="btn" id="btn-request-write-perm" type="button">
+                <svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>
+                <span data-i18n="settings.writePermBtn">دریافت مجوز ویرایش</span>
+              </button>
+            </div>
+            <p class="set-perm-status" id="set-write-perm-status" aria-live="polite"></p>
           </div>
           <div class="set-row">
             <div>
@@ -748,6 +1178,17 @@
         </section>
       </div>
     </div>
+  </div>
+</div>
+
+<!-- Streaming Import Progress Dock -->
+<div class="import-bar" id="import-progress" role="status" aria-live="polite" aria-hidden="true">
+  <div class="import-bar-head">
+    <span class="import-bar-text" id="import-progress-text"></span>
+    <button class="import-bar-cancel" id="import-progress-cancel" type="button" data-i18n="toasts.importCancel">لغو</button>
+  </div>
+  <div class="import-bar-track">
+    <div class="import-bar-fill" id="import-progress-fill"></div>
   </div>
 </div>
 

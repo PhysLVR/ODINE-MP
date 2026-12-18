@@ -143,6 +143,56 @@ export class AudioEngine {
     }
   }
 
+  setPlaybackRate(rate) {
+    const r = Math.max(0.5, Math.min(2, Number(rate) || 1));
+    this.audio.playbackRate = r;
+  }
+
+  getPlaybackRate() {
+    return this.audio.playbackRate || 1;
+  }
+
+  /**
+   * Temporarily releases the active <audio> source URL so Windows allows
+   * FileSystemFileHandle.createWritable() to overwrite the MP3 file in place.
+   */
+  captureAndReleaseSrc() {
+    const snap = {
+      time: this.audio.currentTime || 0,
+      playing: !this.audio.paused && !this.audio.ended
+    };
+    this.audio.pause();
+    this.audio.removeAttribute('src');
+    this.audio.load();
+    if (this._currentObjectUrl) {
+      URL.revokeObjectURL(this._currentObjectUrl);
+      this._currentObjectUrl = null;
+    }
+    return snap;
+  }
+
+  async restoreAfterRelease(blob, snap) {
+    if (!blob) return;
+    this.loadBlob(blob);
+    const targetTime = snap?.time || 0;
+    await new Promise((resolve) => {
+      const done = () => {
+        this.audio.removeEventListener('loadedmetadata', done);
+        this.audio.removeEventListener('error', done);
+        resolve();
+      };
+      this.audio.addEventListener('loadedmetadata', done, { once: true });
+      this.audio.addEventListener('error', done, { once: true });
+      setTimeout(done, 800);
+    });
+    if (targetTime > 0 && Number.isFinite(targetTime)) {
+      try { this.audio.currentTime = targetTime; } catch { /* ignore */ }
+    }
+    if (snap?.playing) {
+      await this.play().catch(() => {});
+    }
+  }
+
   loadBlob(blob) {
     if (this._currentObjectUrl) {
       URL.revokeObjectURL(this._currentObjectUrl);
@@ -156,7 +206,14 @@ export class AudioEngine {
    * Classy hi-fi fade-out -> swap track -> fade-in transition.
    * Guarded by a monotonic transitionId so rapid track skipping stays glitch-free.
    */
-  async transitionToBlob(blob, { autoplay = true, fadeOutMs = 260, fadeInMs = 380 } = {}) {
+  async transitionToBlob(blob, { autoplay = true, fadeOutMs = 110, fadeInMs = 220 } = {}) {
+    const nowMs = performance.now();
+    const isRapidSkip = Boolean(this._lastTransitionMs && (nowMs - this._lastTransitionMs) < 420);
+    this._lastTransitionMs = nowMs;
+
+    const effFadeOut = isRapidSkip ? 0 : fadeOutMs;
+    const effFadeIn = isRapidSkip ? 140 : fadeInMs;
+
     const tid = ++this._transitionId;
     this._initGraph();
     if (this.ctx && this.ctx.state === 'suspended') {
@@ -164,8 +221,8 @@ export class AudioEngine {
     }
 
     const wasPlaying = !this.audio.paused && !this.audio.ended && this.audio.currentTime > 0;
-    if (wasPlaying && this.fadeGain && this.ctx && !this._pendingSettings.muted) {
-      await this._rampFade(0.0001, fadeOutMs);
+    if (wasPlaying && effFadeOut > 0 && this.fadeGain && this.ctx && !this._pendingSettings.muted) {
+      await this._rampFade(0.0001, effFadeOut);
       if (tid !== this._transitionId) return false;
     }
 
@@ -196,7 +253,7 @@ export class AudioEngine {
     }
 
     if (tid !== this._transitionId) return false;
-    await this._rampFade(1, fadeInMs);
+    await this._rampFade(1, effFadeIn);
     return true;
   }
 

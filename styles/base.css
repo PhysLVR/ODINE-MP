@@ -141,14 +141,30 @@ html[dir="rtl"] .icon-dir {
   display: block;
   position: relative;
   aspect-ratio: 1 / 1;
-  border: 1px solid var(--border);
+  border: 1px solid rgba(255, 255, 255, 0.08);
   border-radius: var(--r-md);
-  background: linear-gradient(135deg, var(--ph-a, var(--ph-1a)), var(--ph-b, var(--ph-1b)));
+  background:
+    radial-gradient(circle at 26% 20%, rgba(255, 255, 255, 0.09), transparent 52%),
+    radial-gradient(circle at 78% 85%, color-mix(in srgb, var(--ph-a, var(--ph-1a)) 145%, white 8%), transparent 62%),
+    linear-gradient(145deg, var(--ph-a, var(--ph-1a)), var(--ph-b, var(--ph-1b)));
   background-size: cover;
   background-position: center;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
   overflow: hidden;
 }
+.art.is-empty:not(.np-cover):not(.np-cover-ghost)::after,
+.art:not(:has(img)):not(.np-cover):not(.np-cover-ghost)::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='rgba(255,255,255,0.42)' stroke-width='1.55' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M9 18V6l10-2v12'/%3E%3Ccircle cx='6.5' cy='18' r='2.5'/%3E%3Ccircle cx='16.5' cy='16' r='2.5'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: center;
+  background-size: 38% 38%;
+  pointer-events: none;
+}
 .art img {
+  display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;

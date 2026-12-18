@@ -1,4 +1,4 @@
-const CACHE_NAME = 'odine-shell-v1.1.0';
+const CACHE_NAME = 'odine-shell-v1.6.1';
 const IS_LOCAL_DEV = self.location.hostname === '127.0.0.1' || self.location.hostname === 'localhost';
 
 const APP_SHELL = [
@@ -7,6 +7,11 @@ const APP_SHELL = [
   './manifest.webmanifest',
   './assets/logo-mark.svg',
   './assets/logo-wordmark.svg',
+  './assets/wallpapers/leaves.webp',
+  './assets/signatures/vivid.svg',
+  './assets/signatures/iran.png',
+  './assets/signatures/stipple-petal.svg',
+  './assets/signatures/woven-prism.svg',
   './styles/tokens.css',
   './styles/base.css',
   './styles/layout.css',
@@ -16,6 +21,8 @@ const APP_SHELL = [
   './src/core/eventBus.js',
   './src/core/store.js',
   './src/core/utils.js',
+  './src/core/importer.js',
+  './src/core/importWorker.js',
   './src/i18n/index.js',
   './src/i18n/locales/fa.js',
   './src/i18n/locales/en.js',
@@ -23,6 +30,8 @@ const APP_SHELL = [
   './src/lyrics/parser.js',
   './src/lyrics/controller.js',
   './src/lyrics/lrclib.js',
+  './src/lyrics/netease.js',
+  './src/lyrics/translator.js',
   './src/audio/engine.js',
   './src/audio/tags.js',
   './src/audio/tagWriter.js',
@@ -32,6 +41,7 @@ const APP_SHELL = [
   './src/audio/dsp/analyser.js',
   './src/ui/icons.js',
   './src/ui/toast.js',
+  './src/ui/wallpapers.js',
   './src/ui/renderer.js',
   './src/ui/playerBar.js',
   './src/ui/rightPanel.js',

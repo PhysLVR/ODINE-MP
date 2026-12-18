@@ -220,7 +220,7 @@ export function initNowPlaying() {
     const bins = audioEngine.getFrequencyBins();
     const isPlaying = store.get('isPlaying');
     const reduced = document.documentElement.dataset.motion === 'reduced';
-    const isSwitching = np.classList.contains('is-switching');
+    const isSwitching = np.dataset.animating === '1';
 
     const fastAttack = 1 - Math.exp(-26 * dt);
     const fastDecay = 1 - Math.exp(-9 * dt);
@@ -240,9 +240,13 @@ export function initNowPlaying() {
     smoothMid += (midRaw - smoothMid) * (midRaw > smoothMid ? fastAttack : fastDecay);
 
     // Subtle bass-reactive GPU scale pulse on cover art (never fights track-switch transition)
-    if (coverEl && !isSwitching) {
-      const pulseScale = reduced || !isPlaying ? 1 : 1 + smoothBass * 0.02;
-      coverEl.style.transform = `translate3d(0, 0, 0) scale(${pulseScale.toFixed(4)})`;
+    if (coverEl) {
+      if (isSwitching) {
+        if (coverEl.style.transform) coverEl.style.transform = '';
+      } else {
+        const pulseScale = reduced || !isPlaying ? 1 : 1 + smoothBass * 0.02;
+        coverEl.style.transform = `translate3d(0, 0, 0) scale(${pulseScale.toFixed(4)})`;
+      }
     }
 
     // Geometry: align base contour tightly to the album cover edge inside the padded canvas

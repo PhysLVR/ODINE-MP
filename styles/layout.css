@@ -6,17 +6,16 @@
   height: 100vh;
   height: 100dvh;
   min-width: 320px;
+  position: relative;
+  z-index: var(--z-app);
 }
 
 .workspace {
   display: grid;
-  grid-template-columns: 228px 1fr 0;
+  grid-template-columns: 228px 1fr;
   min-height: 0;
   overflow: hidden;
-  transition: grid-template-columns var(--dur-slow) var(--ease-spring);
-}
-.workspace.panel-open {
-  grid-template-columns: 228px 1fr 336px;
+  position: relative;
 }
 
 /* ── TopNav ── */
@@ -25,9 +24,9 @@
   align-items: center;
   gap: 16px;
   padding-inline: 16px;
-  background: var(--bg-2);
+  background: color-mix(in srgb, var(--bg-2) 92%, transparent);
   border-bottom: 1px solid var(--border);
-  z-index: 20;
+  z-index: var(--z-chrome);
 }
 
 .brand {
@@ -184,6 +183,12 @@ html[lang="fa"] .sb-label {
   background: var(--bg);
   position: relative;
 }
+html[data-wallpaper]:not([data-wallpaper="none"]) .view-wrap {
+  background: color-mix(in srgb, var(--bg) 74%, transparent);
+}
+html[data-wallpaper]:not([data-wallpaper="none"]) .sidebar {
+  background: color-mix(in srgb, var(--bg-2) 86%, transparent);
+}
 
 .view {
   display: none;
@@ -199,7 +204,7 @@ html[lang="fa"] .sb-label {
 .drop-overlay {
   position: fixed;
   inset: 0;
-  z-index: 120;
+  z-index: var(--z-drop);
   display: none;
   place-items: center;
   background: var(--scrim);
@@ -234,12 +239,35 @@ html[lang="fa"] .sb-label {
   color: var(--dim);
 }
 
-/* ── Right Panel (Lyrics / Queue) ── */
+/* ── Right Panel (Lyrics / Queue) — GPU-composited slide-over (zero layout reflow!) ── */
 .right-panel {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  inset-inline-end: 0;
+  width: min(340px, 92vw);
   min-width: 0;
   min-height: 0;
   overflow: hidden;
   background: var(--bg-2);
+  box-shadow: -8px 0 32px rgba(0, 0, 0, 0.28);
+  transform: translate3d(100%, 0, 0);
+  pointer-events: none;
+  visibility: hidden;
+  z-index: var(--z-panel);
+  will-change: transform;
+  contain: layout style paint;
+  transition: transform 0.24s var(--ease-spring), visibility 0s linear 0.24s;
+}
+html[dir="rtl"] .right-panel {
+  box-shadow: 8px 0 32px rgba(0, 0, 0, 0.28);
+  transform: translate3d(-100%, 0, 0);
+}
+.workspace.panel-open .right-panel {
+  transform: translate3d(0, 0, 0);
+  pointer-events: auto;
+  visibility: visible;
+  transition: transform 0.24s var(--ease-spring), visibility 0s linear 0s;
 }
 
 .panel-content {
@@ -250,7 +278,6 @@ html[lang="fa"] .sb-label {
 }
 .panel-content.active {
   display: flex;
-  animation: panel-in 0.18s ease;
 }
 
 .p-head {

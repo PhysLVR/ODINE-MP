@@ -17,6 +17,7 @@ function getSourceLabel(source) {
     case 'embedded-flac': return t('panel.srcEmbeddedFlac');
     case 'sidecar-lrc': return t('panel.srcSidecarLrc');
     case 'lrclib': return t('panel.srcLrclib');
+    case 'netease': return 'NetEase';
     case 'custom': return t('panel.srcCustom');
     case 'demo': return t('panel.srcDemo');
     default: return t('panel.srcNone');
@@ -60,6 +61,14 @@ export function renderLyricsInto(container) {
     chunks.push(interludeMarkup(gapByAnchor.get(-1)));
   }
 
+  const showTrans = Boolean(store.get('showTranslation'));
+  const transLines = showTrans ? (store.get('lyricsTranslation') || null) : null;
+
+  const activeTime =
+    activeIdx >= 0 && lyrics.lines[activeIdx]?.time !== null && lyrics.lines[activeIdx]?.time !== undefined
+      ? Number(lyrics.lines[activeIdx].time)
+      : null;
+
   lyrics.lines.forEach((line, i) => {
     // Collapse empty timestamped lines completely — they are represented by a single musical gap
     if (isBlankLyricLine(line)) {
@@ -67,12 +76,22 @@ export function renderLyricsInto(container) {
       return;
     }
 
-    const cls = i < activeIdx ? 'past' : i === activeIdx ? 'active' : '';
+    const lineTime = line.time !== null && line.time !== undefined ? Number(line.time) : null;
+    const isActive = activeTime !== null && lineTime !== null
+      ? Math.abs(lineTime - activeTime) < 0.02
+      : i === activeIdx;
+    const isPast = !isActive && (
+      activeTime !== null && lineTime !== null
+        ? lineTime < activeTime - 0.02
+        : i < activeIdx
+    );
+    const cls = isActive ? 'active' : isPast ? 'past' : '';
     const timeAttr = line.time !== null ? `data-time="${line.time}"` : '';
     const content = line.words
       ? line.words.map((w, wi) => `<span class="l-word" data-w-idx="${wi}">${escapeHtml(w.text)}</span>`).join('')
       : escapeHtml(line.text);
-    chunks.push(`<div class="lyric-line ${cls}" data-l-idx="${i}" ${timeAttr}>${content}</div>`);
+    const transText = transLines && transLines[i] ? `<div class="lyric-trans">${escapeHtml(transLines[i])}</div>` : '';
+    chunks.push(`<div class="lyric-line ${cls}" data-l-idx="${i}" ${timeAttr}>${content}${transText}</div>`);
 
     if (gapByAnchor.has(i)) {
       chunks.push(interludeMarkup(gapByAnchor.get(i)));
@@ -158,17 +177,54 @@ function smoothScrollTo(container, targetY, instant = false) {
   }
 }
 
+function resetLyricsScroll(container) {
+  if (!container) return;
+  const state = getScrollState(container);
+  if (state.raf) {
+    cancelAnimationFrame(state.raf);
+    state.raf = 0;
+  }
+  state.targetY = 0;
+  state.currentY = 0;
+  state.userPausedUntil = 0;
+  container.scrollTop = 0;
+}
+
 export function updateActiveLyricHighlight(container, activeIdx, instant = false) {
   if (!container) return;
   const lines = container.querySelectorAll('.lyric-line');
+
+  // Resolve the active timestamp so consecutive lines with identical timestamps
+  // (e.g. bilingual original + translation) stay active and scroll as one unit.
+  let activeTime = null;
+  if (activeIdx >= 0) {
+    const anchor = container.querySelector(`.lyric-line[data-l-idx="${activeIdx}"]`);
+    if (anchor && anchor.dataset.time !== undefined && anchor.dataset.time !== '') {
+      const parsed = Number(anchor.dataset.time);
+      if (Number.isFinite(parsed)) activeTime = parsed;
+    }
+  }
+
   let target = null;
   lines.forEach((el) => {
     const idx = Number(el.dataset.lIdx);
-    const isPast = idx < activeIdx;
-    const isActive = idx === activeIdx;
+    const rawTime = el.dataset.time;
+    const lineTime = rawTime !== undefined && rawTime !== '' ? Number(rawTime) : null;
+
+    const isActive = activeIdx >= 0 && (
+      activeTime !== null && Number.isFinite(lineTime)
+        ? Math.abs(lineTime - activeTime) < 0.02
+        : idx === activeIdx
+    );
+    const isPast = !isActive && activeIdx >= 0 && (
+      activeTime !== null && Number.isFinite(lineTime)
+        ? lineTime < activeTime - 0.02
+        : idx < activeIdx
+    );
+
     el.classList.toggle('past', isPast);
     el.classList.toggle('active', isActive);
-    if (isActive) target = el;
+    if (isActive && !target) target = el;
   });
 
   if (store.get('settings').autoScrollLyrics && activeIdx >= 0 && target) {
@@ -189,7 +245,16 @@ export function renderQueue() {
   const currentId = store.get('currentTrackId');
   const useFa = store.get('settings').lang === 'fa' && store.get('settings').persianDigits;
 
-  const items = queue.map((id) => tracks.find((tr) => tr.id === id)).filter(Boolean);
+  // O(1) lookup map instead of O(N^2) queue.map(id => tracks.find(...))
+  const trackMap = new Map();
+  for (let i = 0; i < tracks.length; i++) {
+    trackMap.set(tracks[i].id, tracks[i]);
+  }
+  const items = [];
+  for (let i = 0; i < queue.length; i++) {
+    const tr = trackMap.get(queue[i]);
+    if (tr) items.push(tr);
+  }
   if (!items.length) {
     host.innerHTML = `<div class="lyric-empty"><p>${escapeHtml(t('panel.queueEmpty'))}</p></div>`;
     if (foot) foot.textContent = num(0);
@@ -219,6 +284,25 @@ export function renderQueue() {
 
   if (foot) {
     foot.textContent = `${t('views.trackCount', { count: items.length })} · ${formatTime(totalSec, useFa)}`;
+  }
+}
+
+export function patchQueueCurrent(currentId) {
+  const host = document.getElementById('queue-list');
+  if (!host) return;
+  const prev = host.querySelector('.q-row.q-current');
+  if (prev && prev.dataset.trackId !== currentId) {
+    prev.classList.remove('q-current');
+    prev.querySelector('.q-eq')?.remove();
+  }
+  if (!currentId) return;
+  const next = host.querySelector(`.q-row[data-track-id="${CSS.escape(currentId)}"]`);
+  if (next && !next.classList.contains('q-current')) {
+    next.classList.add('q-current');
+    const line = next.querySelector('.q-line');
+    if (line && !line.querySelector('.q-eq')) {
+      line.insertAdjacentHTML('afterbegin', icon('i-eq', 'i-14 q-eq'));
+    }
   }
 }
 
@@ -334,16 +418,31 @@ export function initRightPanel(handlers) {
 
   const refreshLyrics = () => {
     const lyr = store.get('lyrics');
+    const activeIdx = store.get('activeLyricIndex');
     const srcText = getSourceLabel(lyr?.source);
     if (panelSrc) panelSrc.textContent = srcText;
     if (npSrc) npSrc.textContent = `${t('panel.sourceLabel')}: ${srcText}`;
     renderLyricsInto(lyricsScroll);
     renderLyricsInto(npLyrics);
-    updateActiveLyricHighlight(lyricsScroll, store.get('activeLyricIndex'));
-    updateActiveLyricHighlight(npLyrics, store.get('activeLyricIndex'));
+    if (activeIdx < 0) {
+      resetLyricsScroll(lyricsScroll);
+      resetLyricsScroll(npLyrics);
+    } else {
+      updateActiveLyricHighlight(lyricsScroll, activeIdx);
+      updateActiveLyricHighlight(npLyrics, activeIdx);
+    }
   };
 
   bus.on('state:lyrics', refreshLyrics);
+  bus.on('state:lyricsTranslation', refreshLyrics);
+  bus.on('state:showTranslation', (on) => {
+    document.querySelectorAll('[data-action="translate-lyrics"]').forEach((btn) => {
+      btn.classList.toggle('on', Boolean(on));
+      btn.classList.toggle('active', Boolean(on));
+      btn.setAttribute('aria-pressed', String(Boolean(on)));
+    });
+    refreshLyrics();
+  });
   bus.on('lyrics:linechange', ({ index }) => {
     updateActiveLyricHighlight(lyricsScroll, index);
     updateActiveLyricHighlight(npLyrics, index);
@@ -388,7 +487,13 @@ export function initRightPanel(handlers) {
   });
 
   bus.on('state:queue', renderQueue);
-  bus.on('state:currentTrackId', renderQueue);
+  bus.on('state:currentTrackId', (id) => {
+    patchQueueCurrent(id);
+    resetLyricsScroll(lyricsScroll);
+    resetLyricsScroll(npLyrics);
+    updateActiveLyricHighlight(lyricsScroll, -1, true);
+    updateActiveLyricHighlight(npLyrics, -1, true);
+  });
   bus.on('state:tracks', renderQueue);
   bus.on('i18n:changed', () => {
     refreshLyrics();

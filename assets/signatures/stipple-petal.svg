@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 103.92" width="120" height="103.92">
+  <!-- Stippled geometric petal pattern inspired by isometric star-flower halftone -->
+  <defs>
+    <!-- Single stippled petal arm radiating from (0,0) to (60,0) -->
+    <g id="petal-arm">
+      <!-- Dense cluster near vertex -->
+      <circle cx="4" cy="0" r="1.2" fill="#fff" opacity="0.9"/>
+      <circle cx="8" cy="-2" r="1.1" fill="#fff" opacity="0.85"/>
+      <circle cx="8" cy="2" r="1.1" fill="#fff" opacity="0.85"/>
+      <circle cx="12" cy="-4.5" r="1.15" fill="#fff" opacity="0.82"/>
+      <circle cx="12" cy="0" r="1.0" fill="#fff" opacity="0.78"/>
+      <circle cx="12" cy="4.5" r="1.15" fill="#fff" opacity="0.82"/>
+      <circle cx="17" cy="-7" r="1.1" fill="#fff" opacity="0.76"/>
+      <circle cx="17" cy="-2.5" r="0.95" fill="#fff" opacity="0.7"/>
+      <circle cx="17" cy="2.5" r="0.95" fill="#fff" opacity="0.7"/>
+      <circle cx="17" cy="7" r="1.1" fill="#fff" opacity="0.76"/>
+      <!-- Mid-curve stipples -->
+      <circle cx="22" cy="-9.5" r="1.05" fill="#fff" opacity="0.68"/>
+      <circle cx="22" cy="-5" r="0.9" fill="#fff" opacity="0.55"/>
+      <circle cx="22" cy="5" r="0.9" fill="#fff" opacity="0.55"/>
+      <circle cx="22" cy="9.5" r="1.05" fill="#fff" opacity="0.68"/>
+      <circle cx="28" cy="-11" r="1.0" fill="#fff" opacity="0.6"/>
+      <circle cx="28" cy="-7" r="0.85" fill="#fff" opacity="0.45"/>
+      <circle cx="28" cy="7" r="0.85" fill="#fff" opacity="0.45"/>
+      <circle cx="28" cy="11" r="1.0" fill="#fff" opacity="0.6"/>
+      <!-- Outer fading stipples -->
+      <circle cx="34" cy="-11.5" r="0.95" fill="#fff" opacity="0.5"/>
+      <circle cx="34" cy="-8" r="0.75" fill="#fff" opacity="0.32"/>
+      <circle cx="34" cy="8" r="0.75" fill="#fff" opacity="0.32"/>
+      <circle cx="34" cy="11.5" r="0.95" fill="#fff" opacity="0.5"/>
+      <circle cx="40" cy="-10.5" r="0.9" fill="#fff" opacity="0.42"/>
+      <circle cx="40" cy="10.5" r="0.9" fill="#fff" opacity="0.42"/>
+      <circle cx="46" cy="-8.5" r="0.85" fill="#fff" opacity="0.36"/>
+      <circle cx="46" cy="8.5" r="0.85" fill="#fff" opacity="0.36"/>
+      <circle cx="52" cy="-5" r="0.85" fill="#fff" opacity="0.38"/>
+      <circle cx="52" cy="5" r="0.85" fill="#fff" opacity="0.38"/>
+      <circle cx="56" cy="-2" r="0.9" fill="#fff" opacity="0.48"/>
+      <circle cx="56" cy="2" r="0.9" fill="#fff" opacity="0.48"/>
+    </g>
+    <g id="star6">
+      <use href="#petal-arm" transform="rotate(0)"/>
+      <use href="#petal-arm" transform="rotate(60)"/>
+      <use href="#petal-arm" transform="rotate(120)"/>
+      <use href="#petal-arm" transform="rotate(180)"/>
+      <use href="#petal-arm" transform="rotate(240)"/>
+      <use href="#petal-arm" transform="rotate(300)"/>
+    </g>
+  </defs>
+  <!-- Hexagonal tiling centers -->
+  <use href="#star6" transform="translate(60, 51.96)"/>
+  <use href="#star6" transform="translate(0, 0)"/>
+  <use href="#star6" transform="translate(120, 0)"/>
+  <use href="#star6" transform="translate(0, 103.92)"/>
+  <use href="#star6" transform="translate(120, 103.92)"/>
+</svg>
