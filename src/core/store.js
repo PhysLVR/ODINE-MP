@@ -69,6 +69,7 @@ const initialState = {
     splitArtists: true,          // split / & feat. into individual artist pages
     wallpaper: 'none',
     songsViewMode: 'list',       // list | collage
+    miniPlayerAutoOpen: true,
     miniPlayerButtons: {
       collapse: true,
       lyrics: true,

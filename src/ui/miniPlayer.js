@@ -529,46 +529,113 @@ export function initMiniPlayer(handlers) {
     syncState();
   };
 
+  let openedAutomatically = false;
+
+  const openPipWindow = async ({ auto = false } = {}) => {
+    if (pipWin && !pipWin.closed) return true;
+    if (!('documentPictureInPicture' in window) || typeof window.documentPictureInPicture.requestWindow !== 'function') {
+      return false;
+    }
+    try {
+      const sz = getTargetInnerSize(collapsed, showLyrics);
+      const startW = Math.max(savedWidths[collapsed ? 'compact' : 'expanded'] || sz.width, getMinInnerWidth());
+      pipWin = await window.documentPictureInPicture.requestWindow({
+        width: startW,
+        height: sz.height
+      });
+      openedAutomatically = auto;
+      const pDoc = pipWin.document;
+      pDoc.title = 'ODINE';
+      pDoc.body.className = 'mp-pip-body';
+      copyThemeAndStyles(pDoc);
+      pDoc.body.innerHTML = buildMarkup(collapsed, showLyrics);
+      activeRoot = pDoc.querySelector('[data-mp-root]');
+      lastLyricText = '';
+      lastNextText = '';
+      if (activeRoot) bindRootEvents(activeRoot);
+      syncState();
+      pipWin.addEventListener('resize', () => {
+        enforceMinWidth();
+        requestAnimationFrame(measureMarquee);
+      });
+      pipWin.addEventListener('pagehide', () => {
+        pipWin = null;
+        activeRoot = null;
+        openedAutomatically = false;
+      }, { once: true });
+      return true;
+    } catch (err) {
+      console.info('[ODINE MiniPlayer] requestWindow failed:', err?.name || err, err?.message || '');
+      return false;
+    }
+  };
+
   const open = async () => {
     if ((pipWin && !pipWin.closed) || floatHost?.classList.contains('open')) {
       close();
       return;
     }
 
-    if ('documentPictureInPicture' in window && typeof window.documentPictureInPicture.requestWindow === 'function') {
-      try {
-        const sz = getTargetInnerSize(collapsed, showLyrics);
-        const startW = Math.max(savedWidths[collapsed ? 'compact' : 'expanded'] || sz.width, getMinInnerWidth());
-        pipWin = await window.documentPictureInPicture.requestWindow({
-          width: startW,
-          height: sz.height
-        });
-        const pDoc = pipWin.document;
-        pDoc.title = 'ODINE';
-        pDoc.body.className = 'mp-pip-body';
-        copyThemeAndStyles(pDoc);
-        pDoc.body.innerHTML = buildMarkup(collapsed, showLyrics);
-        activeRoot = pDoc.querySelector('[data-mp-root]');
-        lastLyricText = '';
-        lastNextText = '';
-        if (activeRoot) bindRootEvents(activeRoot);
-        syncState();
-        pipWin.addEventListener('resize', () => {
-          enforceMinWidth();
-          requestAnimationFrame(measureMarquee);
-        });
-        pipWin.addEventListener('pagehide', () => {
-          pipWin = null;
-          activeRoot = null;
-        }, { once: true });
-        return;
-      } catch {
-        // Fallback to in-page floating mini player
-      }
+    const ok = await openPipWindow({ auto: false });
+    if (!ok) {
+      openFloatingFallback();
     }
-
-    openFloatingFallback();
   };
+
+  const shouldAutoOpen = () => (
+    store.get('settings')?.miniPlayerAutoOpen !== false &&
+    Boolean(store.get('isPlaying')) &&
+    !(pipWin && !pipWin.closed)
+  );
+
+  const handleAutoEnterPip = async () => {
+    console.info('[ODINE MiniPlayer] enterpictureinpicture fired', {
+      enabled: store.get('settings')?.miniPlayerAutoOpen !== false,
+      isPlaying: Boolean(store.get('isPlaying')),
+      pipOpen: Boolean(pipWin && !pipWin.closed)
+    });
+    if (!shouldAutoOpen()) return;
+    await openPipWindow({ auto: true });
+  };
+
+  // Dynamically register/unregister enterpictureinpicture so Chromium knows the tab is eligible
+  const syncAutoPipHandler = () => {
+    if (!('mediaSession' in navigator) || typeof navigator.mediaSession.setActionHandler !== 'function') {
+      console.info('[ODINE MiniPlayer] mediaSession.setActionHandler not available');
+      return;
+    }
+    try {
+      const enabled = store.get('settings')?.miniPlayerAutoOpen !== false;
+      navigator.mediaSession.setActionHandler('enterpictureinpicture', enabled ? handleAutoEnterPip : null);
+      console.info('[ODINE MiniPlayer] enterpictureinpicture handler synced:', { enabled, isPlaying: Boolean(store.get('isPlaying')) });
+    } catch (err) {
+      console.info('[ODINE MiniPlayer] enterpictureinpicture unsupported:', err?.name || err);
+    }
+  };
+  syncAutoPipHandler();
+
+  // Auto-close auto-opened PiP when returning to ODINE
+  document.addEventListener('visibilitychange', () => {
+    console.info('[ODINE MiniPlayer] visibilitychange', {
+      hidden: document.hidden,
+      enabled: store.get('settings')?.miniPlayerAutoOpen !== false,
+      isPlaying: Boolean(store.get('isPlaying')),
+      pipOpen: Boolean(pipWin && !pipWin.closed)
+    });
+    if (!document.hidden) {
+      if (openedAutomatically && pipWin && !pipWin.closed) {
+        openedAutomatically = false;
+        close();
+      }
+      return;
+    }
+    // Attempt silent open only as a fallback; Chromium normally triggers enterpictureinpicture above
+    if (shouldAutoOpen()) {
+      openPipWindow({ auto: true }).then((ok) => {
+        if (!ok) console.info('[ODINE MiniPlayer] visibilitychange auto-open blocked by browser policy');
+      });
+    }
+  });
 
   document.querySelectorAll('[data-action="open-mini-player"]').forEach((btn) => {
     btn.addEventListener('click', open);
@@ -576,7 +643,10 @@ export function initMiniPlayer(handlers) {
 
   // Live reactive sync via EventBus
   bus.on('state:currentTrackId', syncState);
-  bus.on('state:isPlaying', syncState);
+  bus.on('state:isPlaying', () => {
+    syncAutoPipHandler();
+    syncState();
+  });
   bus.on('state:shuffle', syncState);
   bus.on('state:repeat', syncState);
   bus.on('state:volume', syncVolume);
@@ -588,6 +658,7 @@ export function initMiniPlayer(handlers) {
     syncState();
   });
   bus.on('settings:changed', () => {
+    syncAutoPipHandler();
     const doc = getActiveDoc();
     if (doc !== document) {
       doc.documentElement.lang = document.documentElement.lang;

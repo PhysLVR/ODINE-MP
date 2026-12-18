@@ -141,8 +141,9 @@ export function initSettingsModal() {
     if (typeof renderWallGrid === 'function') renderWallGrid();
   };
 
-  // Mini Player optional button switches
+  // Mini Player optional button switches & auto-open toggle
   const mpSwitches = modal?.querySelectorAll('[data-mp-opt]') || [];
+  const mpAutoOpenSw = document.getElementById('set-mp-auto-open');
   const mpCountLabel = document.getElementById('set-mp-count-label');
   const getMpButtons = () => ({
     collapse: true,
@@ -161,10 +162,18 @@ export function initSettingsModal() {
       if (isOn) enabled++;
       sw.setAttribute('aria-checked', String(isOn));
     });
+    if (mpAutoOpenSw) {
+      mpAutoOpenSw.setAttribute('aria-checked', String(store.get('settings').miniPlayerAutoOpen !== false));
+    }
     if (mpCountLabel) {
       mpCountLabel.textContent = t('miniPlayer.buttonCount', { count: enabled });
     }
   };
+  mpAutoOpenSw?.addEventListener('click', () => {
+    const next = !(store.get('settings').miniPlayerAutoOpen !== false);
+    store.updateSettings({ miniPlayerAutoOpen: next });
+    mpAutoOpenSw.setAttribute('aria-checked', String(next));
+  });
   mpSwitches.forEach((sw) => {
     sw.addEventListener('click', () => {
       const key = sw.dataset.mpOpt;

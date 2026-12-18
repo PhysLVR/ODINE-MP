@@ -421,6 +421,8 @@ export const en = {
     repeatOff: 'Repeat off',
     repeatAll: 'Repeat all',
     repeatOne: 'Repeat one',
-    noLyrics: 'No synced lyrics available'
+    noLyrics: 'No synced lyrics available',
+    autoOpen: 'Auto-open when switching tabs',
+    autoOpenDesc: 'Automatically opens the mini player while music is playing when you switch tabs or windows (requires Automatic PiP permission in Chromium).'
   }
 };
