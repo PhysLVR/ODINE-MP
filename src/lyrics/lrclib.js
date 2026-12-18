@@ -175,6 +175,9 @@ export async function fetchBestLyricsFromLrclib({ title = '', artist = '', album
     if (duration > 0) params.set('duration', String(Math.round(duration)));
 
     const exact = await fetchJson(`${LRCLIB_BASE}/get?${params.toString()}`);
+    if (exact?.instrumental) {
+      return { instrumental: true, source: 'lrclib', title: exact.trackName || cleanTitle, artist: exact.artistName || cleanArtist };
+    }
     if (exact?.syncedLyrics?.trim() && scoreCandidate(exact, duration, cleanTitle, cleanArtist) >= MIN_ACCEPT_SCORE) {
       return normalizeRecord(exact);
     }

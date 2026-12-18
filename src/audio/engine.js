@@ -344,6 +344,33 @@ export class AudioEngine {
     return this.analyser ? this.analyser.getFrequencyBins() : null;
   }
 
+  /**
+   * Average normalized energy (0..1) from live frequency bins — used by the Smart Crossfader.
+   */
+  getEnergyLevel() {
+    const bins = this.getFrequencyBins();
+    if (!bins || !bins.length) return 0.5;
+    let sum = 0;
+    const len = Math.min(bins.length, 48);
+    for (let i = 0; i < len; i++) sum += bins[i];
+    return Math.max(0, Math.min(1, (sum / len) / 255));
+  }
+
+  /**
+   * Smart Crossfade: dynamically shapes fade-out time based on remaining duration and outro energy.
+   * Quiet outros transition swiftly; loud endings receive a smooth longer exponential taper.
+   */
+  getSmartFadeMs(configuredSeconds = 0) {
+    const baseSec = Math.max(0, Math.min(12, Number(configuredSeconds) || 0));
+    if (baseSec <= 0) return { fadeOutMs: 110, fadeInMs: 220 };
+    const energy = this.getEnergyLevel();
+    const factor = energy < 0.14 ? 0.45 : (energy < 0.35 ? 0.78 : 1.0);
+    return {
+      fadeOutMs: Math.round(baseSec * 1000 * factor),
+      fadeInMs: Math.round(Math.min(baseSec, 4) * 520)
+    };
+  }
+
   getSampleRate() {
     return this.ctx ? this.ctx.sampleRate : 48000;
   }

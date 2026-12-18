@@ -8,6 +8,7 @@ const initialState = {
   // Navigation & UI
   view: 'home',              // home | songs | albums | artists | playlists | favorites
   activePlaylistId: null,
+  activeArtistName: null,
   activeFolder: null,
   panel: null,               // null | 'lyrics' | 'queue'
   searchQuery: '',
@@ -19,6 +20,8 @@ const initialState = {
   favorites: new Set(),      // Set<trackId>
   recentIds: [],             // Array<trackId>
   playCounts: {},            // Record<trackId, number>
+  playHistory: [],           // Array<{ trackId, ts, duration }>
+  artistPhotos: {},          // Record<normalizedArtist, webpDataUrl | null>
 
   // Playback
   queue: [],                 // Array<trackId>
@@ -41,7 +44,7 @@ const initialState = {
   // Settings (persisted to localStorage / IndexedDB)
   settings: {
     lang: 'fa',
-    theme: 'dark',           // dark | light | system
+    theme: 'dark',           // dark | light | cosmic | minimal-light | minimal-dark | system
     accent: 'indigo',        // indigo | slate | emerald | rose | amber
     motion: 'auto',          // auto | full | reduced
     lyricSize: 'medium',     // small | medium | large | xl
@@ -55,11 +58,16 @@ const initialState = {
     eqPreset: 'flat',
     eqGains: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
     persianDigits: true,
+    sidebarCollapsed: false,
+    fetchArtistPhotos: false,
+    lowDataMode: true,
     autoSaveBlobs: false,
     lyricTranslateLang: 'fa',
-    emptyCoverStyle: 'aurora',
+    emptyCoverStyle: 'aurora',   // aurora | vinyl | wave | monogram
+    visualizerStyle: 'halo',     // halo | bars | rings | wave
+    splitArtists: true,          // split / & feat. into individual artist pages
     wallpaper: 'none',
-    songsViewMode: 'list' // list | collage
+    songsViewMode: 'list'        // list | collage
   }
 };
 

@@ -17,6 +17,7 @@ import { createDemoTrackBlob, DEMO_LRC } from './audio/demoSynth.js';
 import { parseLyrics, serializeToLrc } from './lyrics/parser.js';
 import { LyricsController } from './lyrics/controller.js';
 import { fetchBestLyricsFromLrclib } from './lyrics/lrclib.js';
+import { fetchBestLyricsFromNetease } from './lyrics/netease.js';
 import { translateLyricsLines, interleaveLyricsWithTranslation } from './lyrics/translator.js';
 import { renderViews, bindViewEvents } from './ui/renderer.js';
 import { initPlayerBar } from './ui/playerBar.js';
@@ -25,7 +26,9 @@ import { initNowPlaying } from './ui/nowPlaying.js';
 import { initLyricsStudio } from './ui/lyricsStudio.js';
 import { initAudioLab } from './ui/audioDrawer.js';
 import { initSettingsModal } from './ui/settingsModal.js';
+import { initCustomSelects, refreshCustomSelectLabels } from './ui/customSelect.js';
 import { showToast } from './ui/toast.js';
+import { loadArtistPhotoCache } from './core/artistPhotos.js';
 
 /**
  * ODINE — Application Bootstrap & Orchestrator
@@ -210,6 +213,10 @@ async function attachLyricsToTrack(trackId, rawText, source = 'sidecar-lrc') {
 }
 
 async function fetchFromLrclib(trackId, { silent = false } = {}) {
+  return fetchLyricsBySource(trackId, 'lrclib', { silent });
+}
+
+async function fetchLyricsBySource(trackId, source = 'auto', { silent = false } = {}) {
   if (!trackId) return false;
   const track = store.get('tracks').find((tr) => tr.id === trackId);
   if (!track || track.isDemo) return false;
@@ -219,23 +226,55 @@ async function fetchFromLrclib(trackId, { silent = false } = {}) {
     return false;
   }
 
-  if (!silent) showToast(t('panel.fetchingLrclib'));
-  const result = await fetchBestLyricsFromLrclib({
-    title: track.title,
-    artist: track.artist,
-    album: track.album,
-    duration: track.duration
-  });
+  const label = source === 'netease' ? 'NetEase' : (source === 'lrclib' ? 'LRCLIB' : 'LRCLIB / NetEase');
+  if (!silent) showToast(`${t('panel.fetchingLrclib')} (${label})`);
+
+  let result = null;
+  if (source === 'lrclib' || source === 'auto') {
+    result = await fetchBestLyricsFromLrclib({
+      title: track.title,
+      artist: track.artist,
+      album: track.album,
+      duration: track.duration
+    });
+  }
+  if (!result && (source === 'netease' || source === 'auto')) {
+    result = await fetchBestLyricsFromNetease({
+      title: track.title,
+      artist: track.artist,
+      duration: track.duration
+    });
+  }
 
   if (!result) {
-    if (!silent && trackId === store.get('currentTrackId')) showToast(t('toasts.lrclibNotFound'));
+    if (!silent && trackId === store.get('currentTrackId')) {
+      showToast(t('toasts.fetchSourceNone', { source: label }));
+    }
     return false;
   }
 
-  // Discard toast/UI update if user already skipped past this track
-  await attachLyricsToTrack(trackId, result.raw, result.source || 'lrclib');
+  if (result.instrumental) {
+    const updated = store.get('tracks').map((tr) =>
+      tr.id === trackId ? { ...tr, isInstrumental: true } : tr
+    );
+    store.set('tracks', updated);
+    const savedTr = updated.find((x) => x.id === trackId);
+    if (savedTr) await db.saveTrack(savedTr);
+    if (trackId === store.get('currentTrackId')) {
+      store.set('lyricsTranslation', null);
+      store.set('lyrics', null);
+      if (!silent) showToast(t('toasts.instrumentalDetected'));
+    }
+    return 'instrumental';
+  }
+
+  await attachLyricsToTrack(trackId, result.raw, result.source || source);
   if (!silent && trackId === store.get('currentTrackId')) {
-    showToast(t('toasts.lrclibFound', { format: result.format === 'synced' ? t('table.synced') : t('table.plain') }));
+    const srcName = result.source === 'netease' ? 'NetEase' : 'LRCLIB';
+    showToast(t('toasts.fetchSourceDone', {
+      format: result.format === 'synced' ? t('table.synced') : t('table.plain'),
+      source: srcName
+    }));
   }
   return true;
 }
@@ -393,10 +432,11 @@ async function commitTrackLoad(track, trackId, autoplay, reqId) {
   }
   if (!blob || reqId !== playRequestId) return;
 
+  const fadeMs = audioEngine.getSmartFadeMs(store.get('settings').crossfade);
   await audioEngine.transitionToBlob(blob, {
     autoplay,
-    fadeOutMs: 100,
-    fadeInMs: 200
+    fadeOutMs: fadeMs > 0 ? Math.round(fadeMs * 0.55) : 100,
+    fadeInMs: fadeMs > 0 ? fadeMs : 200
   });
 }
 
@@ -426,13 +466,20 @@ async function playTrack(trackId, autoplay = true) {
     store.set('queue', [...q, trackId]);
   }
 
-  // Update recent history in memory; debounce IndexedDB write
+  // Update recent & playHistory in memory; debounce IndexedDB write
   const recents = [trackId, ...store.get('recentIds').filter((id) => id !== trackId)].slice(0, 12);
   store.set('recentIds', recents);
+  const counts = { ...(store.get('playCounts') || {}) };
+  counts[trackId] = (counts[trackId] || 0) + 1;
+  store.set('playCounts', counts);
+  const hist = [...(store.get('playHistory') || []), { trackId, ts: Date.now(), duration: track.duration || 0 }].slice(-1000);
+  store.set('playHistory', hist);
   if (recentSaveTimer) clearTimeout(recentSaveTimer);
   recentSaveTimer = setTimeout(() => {
     recentSaveTimer = null;
     db.setMeta('recentIds', recents);
+    db.setMeta('playCounts', counts);
+    db.setMeta('playHistory', hist);
   }, 500);
 
   // 2. Normal single click -> load immediately (0ms). Rapid burst -> coalesce 90ms so audio/IDB never thrashes!
@@ -569,6 +616,7 @@ async function loadAndPlayDemo() {
 async function boot() {
   // 1. Load persisted settings & apply audio DSP defaults
   const s = store.loadSettings();
+  loadArtistPhotoCache().catch(() => {});
   audioEngine.setVolume(store.get('volume'));
   audioEngine.setEqEnabled(s.eqEnabled);
   audioEngine.setEqGains(s.eqGains);
@@ -629,12 +677,49 @@ async function boot() {
   initPlayerBar(handlers);
   initRightPanel(handlers);
   bindViewEvents(handlers);
+  initCustomSelects();
+  bus.on('i18n:changed', refreshCustomSelectLabels);
 
   // 6. Wire topnav, sidebar & mobile bottom nav actions
+  const sidebarEl = document.getElementById('sidebar');
+  const sidebarBackdrop = document.getElementById('sidebar-backdrop');
+  const sidebarToggleBtn = document.getElementById('btn-sidebar-toggle');
+
+  const closeMobileSidebar = () => {
+    sidebarEl?.classList.remove('open-mobile');
+    if (sidebarBackdrop) sidebarBackdrop.hidden = true;
+    sidebarToggleBtn?.setAttribute('aria-expanded', 'false');
+  };
+
+  const toggleSidebar = () => {
+    if (!sidebarEl) return;
+    if (window.innerWidth <= 1024) {
+      const opening = !sidebarEl.classList.contains('open-mobile');
+      sidebarEl.classList.toggle('open-mobile', opening);
+      if (sidebarBackdrop) sidebarBackdrop.hidden = !opening;
+      sidebarToggleBtn?.setAttribute('aria-expanded', String(opening));
+    } else {
+      const next = !sidebarEl.classList.contains('collapsed');
+      sidebarEl.classList.toggle('collapsed', next);
+      store.updateSettings({ sidebarCollapsed: next });
+      sidebarToggleBtn?.setAttribute('aria-expanded', String(!next));
+    }
+  };
+
+  if (sidebarEl && store.get('settings').sidebarCollapsed) {
+    sidebarEl.classList.add('collapsed');
+    sidebarToggleBtn?.setAttribute('aria-expanded', 'false');
+  }
+
+  sidebarToggleBtn?.addEventListener('click', toggleSidebar);
+  sidebarBackdrop?.addEventListener('click', closeMobileSidebar);
+
   document.querySelectorAll('[data-view]').forEach((el) => {
     if (el.classList.contains('view')) return;
     el.addEventListener('click', () => {
+      if (window.innerWidth <= 1024) closeMobileSidebar();
       if (el.dataset.view === 'playlists') store.set('activePlaylistId', null);
+      if (el.dataset.view === 'artists') store.set('activeArtistName', null);
       setView(el.dataset.view);
       if (window.innerWidth <= 820) {
         const ws = document.querySelector('.workspace');
@@ -648,6 +733,256 @@ async function boot() {
         }
       }
     });
+  });
+
+  document.querySelectorAll('[data-action="open-audio-lab"]').forEach((el) => {
+    el.addEventListener('click', () => {
+      nowPlaying.close();
+      settingsModal.open?.();
+      document.querySelector('[data-set-goto="playback-eq"]')?.click();
+    });
+  });
+
+  bus.on('lyrics:fetch-source', ({ source, trackId }) => {
+    const id = trackId || store.get('currentTrackId');
+    if (id) fetchLyricsBySource(id, source || 'auto', { silent: false });
+  });
+
+  // Golden-Ratio Batch Lyrics Controller (runs in background when modal closes; only Stop cancels)
+  const batchModal = document.getElementById('batch-lyrics-modal');
+  const batchSourceField = document.getElementById('batch-source-field');
+  const batchSourceSel = document.getElementById('batch-source-sel');
+  const batchSkipInstEl = document.getElementById('batch-skip-inst');
+  const batchLowDataEl = document.getElementById('batch-low-data');
+  const batchWelcomeEl = document.getElementById('batch-welcome');
+  const batchEligibleBadge = document.getElementById('batch-eligible-badge');
+  const batchProgressArea = document.getElementById('batch-progress-area');
+  const batchStatusEl = document.getElementById('batch-status-text');
+  const batchPctEl = document.getElementById('batch-percent-text');
+  const batchFillEl = document.getElementById('batch-progress-fill');
+  const batchKpiOk = document.getElementById('batch-kpi-ok');
+  const batchKpiInst = document.getElementById('batch-kpi-inst');
+  const batchKpiSkip = document.getElementById('batch-kpi-skip');
+  const batchKpiFail = document.getElementById('batch-kpi-fail');
+  const batchLogEl = document.getElementById('batch-log');
+  const batchStartBtn = document.getElementById('batch-btn-start');
+  const batchPauseBtn = document.getElementById('batch-btn-pause');
+  const batchStopBtn = document.getElementById('batch-btn-stop');
+  const sbBatchBtn = document.getElementById('sb-batch-btn');
+  const sbBatchPct = document.getElementById('sb-batch-pct');
+
+  let batchMode = 'fetch';
+  let batchRunning = false;
+  let batchPaused = false;
+  let batchCancelled = false;
+
+  const syncSidebarBatch = (pct = 0, running = false) => {
+    if (!sbBatchBtn) return;
+    sbBatchBtn.classList.toggle('is-running', running);
+    sbBatchBtn.style.setProperty('--batch-pct', `${pct}%`);
+    if (sbBatchPct) sbBatchPct.textContent = `${pct}%`;
+  };
+
+  const isSwitchOn = (el, fallback = true) =>
+    el ? el.getAttribute('aria-checked') === 'true' : fallback;
+  const setSwitchState = (el, on) => {
+    if (el) el.setAttribute('aria-checked', String(Boolean(on)));
+  };
+
+  const getBatchEligible = (mode) => {
+    const all = store.get('tracks').filter((tr) => !tr.isDemo);
+    const skipInst = isSwitchOn(batchSkipInstEl, true);
+    if (mode === 'embed') {
+      return all.filter((tr) => (tr.format || '').toUpperCase() === 'MP3' && (tr.lyricFormat === 'synced' || tr.lyricFormat === 'enhanced'));
+    }
+    return all.filter((tr) => !tr.lyricFormat && (!skipInst || !tr.isInstrumental));
+  };
+
+  const refreshBatchEligible = () => {
+    if (batchRunning) return;
+    const list = getBatchEligible(batchMode);
+    if (batchSourceField) batchSourceField.hidden = batchMode !== 'fetch';
+    if (batchEligibleBadge) batchEligibleBadge.textContent = String(list.length);
+    if (batchStatusEl) batchStatusEl.textContent = list.length ? t('batch.idle', { count: list.length }) : t('batch.empty');
+    if (batchStartBtn) { batchStartBtn.hidden = false; batchStartBtn.disabled = !list.length; }
+  };
+
+  const resetBatchUI = () => {
+    if (batchWelcomeEl) batchWelcomeEl.hidden = false;
+    if (batchProgressArea) batchProgressArea.hidden = true;
+    if (batchPctEl) batchPctEl.textContent = '0%';
+    if (batchFillEl) batchFillEl.style.width = '0%';
+    if (batchKpiOk) batchKpiOk.textContent = '0';
+    if (batchKpiInst) batchKpiInst.textContent = '0';
+    if (batchKpiSkip) batchKpiSkip.textContent = '0';
+    if (batchKpiFail) batchKpiFail.textContent = '0';
+    if (batchLogEl) batchLogEl.innerHTML = '';
+    if (batchPauseBtn) { batchPauseBtn.hidden = true; batchPauseBtn.textContent = t('batch.pause'); }
+    if (batchStopBtn) batchStopBtn.hidden = true;
+    refreshBatchEligible();
+  };
+
+  const appendBatchLog = (msg, kind = '') => {
+    if (!batchLogEl) return;
+    const row = document.createElement('div');
+    row.className = kind ? `batch-log-row ${kind}` : 'batch-log-row';
+    row.textContent = msg;
+    batchLogEl.appendChild(row);
+    batchLogEl.scrollTop = batchLogEl.scrollHeight;
+  };
+
+  // Closing the modal MUST NOT stop the running job — only Stop cancels it
+  const closeBatchModal = () => {
+    batchModal?.classList.remove('open');
+  };
+
+  document.querySelectorAll('[data-action="open-batch-lyrics"]').forEach((el) => {
+    el.addEventListener('click', () => {
+      if (!batchRunning) {
+        setSwitchState(batchLowDataEl, store.get('settings')?.lowDataMode !== false);
+        resetBatchUI();
+      }
+      batchModal?.classList.add('open');
+    });
+  });
+  document.querySelectorAll('[data-action="close-batch-lyrics"]').forEach((el) => {
+    el.addEventListener('click', closeBatchModal);
+  });
+  batchModal?.addEventListener('click', (e) => {
+    if (e.target === batchModal) closeBatchModal();
+  });
+  batchSkipInstEl?.addEventListener('click', () => {
+    setSwitchState(batchSkipInstEl, !isSwitchOn(batchSkipInstEl, true));
+    refreshBatchEligible();
+  });
+  batchLowDataEl?.addEventListener('click', () => {
+    setSwitchState(batchLowDataEl, !isSwitchOn(batchLowDataEl, true));
+  });
+  document.querySelectorAll('[data-batch-mode]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      if (batchRunning) return;
+      batchMode = btn.dataset.batchMode === 'embed' ? 'embed' : 'fetch';
+      const seg = btn.closest('.seg');
+      if (seg) seg.style.setProperty('--seg-idx', batchMode === 'embed' ? '1' : '0');
+      document.querySelectorAll('[data-batch-mode]').forEach((b) => b.classList.toggle('active', b === btn));
+      refreshBatchEligible();
+    });
+  });
+  batchPauseBtn?.addEventListener('click', () => {
+    if (!batchRunning) return;
+    batchPaused = !batchPaused;
+    batchPauseBtn.textContent = batchPaused ? t('batch.resume') : t('batch.pause');
+  });
+  batchStopBtn?.addEventListener('click', () => {
+    batchCancelled = true;
+    batchPaused = false;
+  });
+
+  // Resilient fetcher: exponential backoff retry + automatic cross-source fallback
+  const fetchLyricsResilient = async (trackId, primarySource, { lowData }) => {
+    const order = primarySource === 'netease'
+      ? ['netease', 'lrclib']
+      : (primarySource === 'lrclib' ? ['lrclib', 'netease'] : ['auto']);
+    let lastErr = null;
+    for (let sIdx = 0; sIdx < order.length; sIdx++) {
+      const targetSrc = order[sIdx];
+      for (let attempt = 0; attempt < 2; attempt++) {
+        if (batchCancelled) return false;
+        try {
+          const res = await fetchLyricsBySource(trackId, targetSrc, { silent: true });
+          if (res === true || res === 'instrumental') return res;
+          break; // definitive miss on this source — fall through to fallback source
+        } catch (err) {
+          lastErr = err;
+          if (attempt === 0) {
+            const backoff = (lowData ? 1100 : 650) + Math.floor(Math.random() * 350);
+            await new Promise((r) => setTimeout(r, backoff));
+          }
+        }
+      }
+    }
+    if (lastErr) throw lastErr;
+    return false;
+  };
+
+  batchStartBtn?.addEventListener('click', async () => {
+    if (batchRunning) return;
+    const queue = getBatchEligible(batchMode);
+    if (!queue.length) return;
+    const src = batchSourceSel?.value || 'auto';
+    const lowData = isSwitchOn(batchLowDataEl, false) || Boolean(store.get('settings')?.lowDataMode);
+
+    batchRunning = true;
+    batchPaused = false;
+    batchCancelled = false;
+    if (batchWelcomeEl) batchWelcomeEl.hidden = true;
+    if (batchProgressArea) batchProgressArea.hidden = false;
+    if (batchStartBtn) batchStartBtn.hidden = true;
+    if (batchPauseBtn) { batchPauseBtn.hidden = false; batchPauseBtn.textContent = t('batch.pause'); }
+    if (batchStopBtn) batchStopBtn.hidden = false;
+    if (batchLogEl) batchLogEl.innerHTML = '';
+    if (batchKpiOk) batchKpiOk.textContent = '0';
+    if (batchKpiInst) batchKpiInst.textContent = '0';
+    if (batchKpiSkip) batchKpiSkip.textContent = '0';
+    if (batchKpiFail) batchKpiFail.textContent = '0';
+    syncSidebarBatch(0, true);
+
+    let ok = 0; let inst = 0; let skip = 0; let fail = 0; let done = 0;
+    let consecutiveFails = 0;
+    for (const tr of queue) {
+      while (batchPaused && !batchCancelled) {
+        if (batchStatusEl) batchStatusEl.textContent = t('batch.paused', { done, total: queue.length });
+        await new Promise((r) => setTimeout(r, 150));
+      }
+      if (batchCancelled) break;
+      if (batchStatusEl) batchStatusEl.textContent = t('batch.running', { done: done + 1, total: queue.length });
+      try {
+        if (batchMode === 'fetch') {
+          const res = await fetchLyricsResilient(tr.id, src, { lowData });
+          consecutiveFails = 0;
+          if (res === true) { ok++; appendBatchLog(`✓ ${tr.title}`, 'ok'); }
+          else if (res === 'instrumental') { inst++; appendBatchLog(`♪ ${tr.title}`, 'inst'); }
+          else { skip++; appendBatchLog(`– ${tr.title}`, 'skip'); }
+          const pace = lowData ? 520 : 180;
+          if (!batchCancelled) await new Promise((r) => setTimeout(r, pace));
+        } else {
+          const rec = await db.getLyrics(tr.id);
+          if (!rec?.raw) { skip++; appendBatchLog(`– ${tr.title}`, 'skip'); }
+          else {
+            const parsed = parseLyrics(rec.raw, rec.source);
+            const lrc = serializeToLrc(parsed.lines, { title: tr.title, artist: tr.artist, album: tr.album });
+            await embedLyricsIntoTrackFile(tr, lrc, parsed.lines, 'eng', memoryBlobs, {});
+            ok++; appendBatchLog(`✓ ${tr.title}`, 'ok');
+          }
+        }
+      } catch {
+        fail++; consecutiveFails++;
+        appendBatchLog(`✕ ${tr.title}`, 'fail');
+        // Adaptive cooldown on repeated rate limits / transient failures
+        const cooldown = Math.min(4000, 700 * consecutiveFails);
+        if (!batchCancelled) await new Promise((r) => setTimeout(r, cooldown));
+      }
+      done++;
+      const pct = Math.round((done / queue.length) * 100);
+      if (batchPctEl) batchPctEl.textContent = `${pct}%`;
+      if (batchFillEl) batchFillEl.style.width = `${pct}%`;
+      if (batchKpiOk) batchKpiOk.textContent = String(ok);
+      if (batchKpiInst) batchKpiInst.textContent = String(inst);
+      if (batchKpiSkip) batchKpiSkip.textContent = String(skip);
+      if (batchKpiFail) batchKpiFail.textContent = String(fail);
+      syncSidebarBatch(pct, true);
+    }
+
+    batchRunning = false;
+    syncSidebarBatch(0, false);
+    if (batchStartBtn) { batchStartBtn.hidden = false; batchStartBtn.disabled = false; }
+    if (batchPauseBtn) batchPauseBtn.hidden = true;
+    if (batchStopBtn) batchStopBtn.hidden = true;
+    if (batchStatusEl) {
+      batchStatusEl.textContent = batchCancelled
+        ? t('batch.cancelled', { done, total: queue.length, ok })
+        : t('batch.done', { ok, inst, skip, fail });
+    }
   });
 
   document.querySelectorAll('[data-action="import-files"]').forEach((el) => {
@@ -695,7 +1030,8 @@ async function boot() {
   });
   document.querySelectorAll('[data-songs-vm]').forEach((btn) => {
     btn.addEventListener('click', () => {
-      const mode = btn.dataset.songsVm === 'collage' ? 'collage' : 'list';
+      const raw = btn.dataset.songsVm;
+      const mode = raw === 'collage' ? 'collage' : (raw === 'treemap' ? 'treemap' : 'list');
       store.updateSettings({ songsViewMode: mode });
       renderViews();
     });
@@ -876,6 +1212,9 @@ async function boot() {
     if (e.code === 'Space') {
       e.preventDefault();
       togglePlay();
+    } else if (e.code === 'KeyB' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      toggleSidebar();
     } else if (e.key === 'ArrowRight') {
       audioEngine.seek((store.get('currentTime') || 0) + 5);
     } else if (e.key === 'ArrowLeft') {
@@ -884,18 +1223,22 @@ async function boot() {
   });
 
   // 7. Hydrate library & exact playback state from IndexedDB
-  const [tracks, playlists, favArr, recentArr, playbackState] = await Promise.all([
+  const [tracks, playlists, favArr, recentArr, playbackState, playCountsObj, playHistoryArr] = await Promise.all([
     db.getAllTracks(),
     db.getAllPlaylists(),
     db.getMeta('favorites', []),
     db.getMeta('recentIds', []),
-    db.getMeta('playbackState', null)
+    db.getMeta('playbackState', null),
+    db.getMeta('playCounts', {}),
+    db.getMeta('playHistory', [])
   ]);
 
   const safeTracks = tracks || [];
   const validIds = new Set(safeTracks.map((tr) => tr.id));
   const safeRecents = (recentArr || []).filter((id) => validIds.has(id));
 
+  store.set('playCounts', playCountsObj && typeof playCountsObj === 'object' ? playCountsObj : {});
+  store.set('playHistory', Array.isArray(playHistoryArr) ? playHistoryArr : []);
   store.set('favorites', new Set((favArr || []).filter((id) => validIds.has(id))));
   store.set('recentIds', safeRecents);
   store.set('playlists', playlists || []);

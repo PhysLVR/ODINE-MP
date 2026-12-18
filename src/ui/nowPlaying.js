@@ -139,13 +139,13 @@ export function initNowPlaying() {
   /* ── Hide / Show Lyrics (Album-Focus Mode) ── */
   const syncLyricsToggleLabel = () => {
     const isFa = store.get('settings').lang === 'fa';
-    if (lyricsBtnLbl) lyricsBtnLbl.textContent = isFa ? 'لیریک' : 'Lyrics';
+    if (lyricsBtnLbl) lyricsBtnLbl.textContent = isFa ? 'متن' : 'Lyrics';
     if (focusStudioLbl) focusStudioLbl.textContent = isFa ? 'استودیو' : 'Studio';
   };
   if (toggleLyricsBtn) {
     syncLyricsToggleLabel();
     bus.on('i18n:changed', syncLyricsToggleLabel);
-    toggleLyricsBtn.addEventListener('click', () => {
+    const toggleLyricsVisibility = () => {
       const hidden = np.classList.toggle('lyrics-hidden');
       toggleLyricsBtn.classList.toggle('active', !hidden);
       toggleLyricsBtn.setAttribute('aria-pressed', String(!hidden));
@@ -156,6 +156,61 @@ export function initNowPlaying() {
           updateActiveLyricHighlight(document.getElementById('np-lyrics'), store.get('activeLyricIndex'), true);
         }
       });
+    };
+    const openLyricsSourceMenu = () => {
+      const isFa = store.get('settings').lang === 'fa';
+      const items = [
+        { value: 'lrclib', label: isFa ? 'دریافت از LRCLIB' : 'Fetch from LRCLIB' },
+        { value: 'netease', label: isFa ? 'دریافت از NetEase' : 'Fetch from NetEase' },
+        { value: 'auto', label: isFa ? 'جست‌وجوی ترکیبی' : 'Auto (All sources)' },
+        { value: 'studio', label: isFa ? 'باز کردن استودیو' : 'Open Lyrics Studio' }
+      ];
+      activePopoverBtn = toggleLyricsBtn;
+      popover.innerHTML = items.map((item) => `
+        <button class="np-pop-item" type="button" data-lyr-src="${item.value}" role="menuitem">
+          <span>${item.label}</span>
+          <span class="np-pop-dot" aria-hidden="true"></span>
+        </button>
+      `).join('');
+      popover.querySelectorAll('[data-lyr-src]').forEach((el) => {
+        el.addEventListener('click', () => {
+          const src = el.dataset.lyrSrc;
+          closePopover();
+          toggleLyricsBtn.blur?.();
+          if (src === 'studio') {
+            document.querySelector('[data-action="open-lyrics-studio"]')?.click();
+          } else {
+            bus.emit('lyrics:fetch-source', { source: src, trackId: store.get('currentTrackId') });
+          }
+        });
+      });
+      const rect = toggleLyricsBtn.getBoundingClientRect();
+      popover.classList.add('open');
+      const popRect = popover.getBoundingClientRect();
+      const left = Math.max(12, Math.min(window.innerWidth - popRect.width - 12, rect.left + rect.width / 2 - popRect.width / 2));
+      const top = Math.max(12, rect.top - popRect.height - 10);
+      popover.style.left = `${left}px`;
+      popover.style.top = `${top}px`;
+    };
+    let lyrHoldTimer = null;
+    let lyrHeld = false;
+    toggleLyricsBtn.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 && e.pointerType === 'mouse') return;
+      lyrHeld = false;
+      if (lyrHoldTimer) clearTimeout(lyrHoldTimer);
+      lyrHoldTimer = setTimeout(() => {
+        lyrHeld = true;
+        if (navigator.vibrate) try { navigator.vibrate(10); } catch {}
+        openLyricsSourceMenu();
+      }, 420);
+    });
+    const clearLyrHold = () => { if (lyrHoldTimer) { clearTimeout(lyrHoldTimer); lyrHoldTimer = null; } };
+    toggleLyricsBtn.addEventListener('pointerup', clearLyrHold);
+    toggleLyricsBtn.addEventListener('pointerleave', clearLyrHold);
+    toggleLyricsBtn.addEventListener('pointercancel', clearLyrHold);
+    toggleLyricsBtn.addEventListener('click', (e) => {
+      if (lyrHeld) { e.preventDefault(); e.stopPropagation(); lyrHeld = false; return; }
+      toggleLyricsVisibility();
     });
   }
 
@@ -253,6 +308,86 @@ export function initNowPlaying() {
     const insetPad = 28;
     const rectSize = size - insetPad * 2;
     const radius = 22;
+    const vizStyle = store.get('settings').visualizerStyle || 'halo';
+    const isEmptyCover = Boolean(coverEl?.classList.contains('is-empty'));
+    // Consistent accent color on empty covers prevents abrupt color shifting between play/pause
+    const activeTickColor = isEmptyCover ? accentHex : textHex;
+
+    if (vizStyle === 'bars') {
+      const BAR_COUNT = 56;
+      for (let i = 0; i < BAR_COUNT; i++) {
+        const u = i / BAR_COUNT;
+        const sym = Math.abs(Math.cos(u * Math.PI * 2));
+        let target = isPlaying ? 0.1 : 0.06;
+        if (bins && isPlaying && bins.length > 0) {
+          const bIdx = Math.min(bins.length - 1, Math.floor(sym * (bins.length * 0.55)));
+          target = Math.max(0.06, Math.pow(bins[bIdx] / 255, 1.05));
+        }
+        const prev = tickEnergy[i % TICKS];
+        const e = prev + (target - prev) * (target > prev ? fastAttack : fastDecay);
+        tickEnergy[i % TICKS] = e;
+        const s = sampleRoundedRect(u, insetPad, insetPad, rectSize, radius);
+        const len = reduced ? 4 : 3 + e * 22;
+        const x0 = s.px + s.nx * 4;
+        const y0 = s.py + s.ny * 4;
+        const x1 = s.px + s.nx * (4 + len);
+        const y1 = s.py + s.ny * (4 + len);
+        sCtx.strokeStyle = hexToRgba(accentHex, isPlaying ? 0.4 + e * 0.56 : 0.24);
+        sCtx.lineWidth = 3.2;
+        sCtx.lineCap = 'round';
+        sCtx.beginPath();
+        sCtx.moveTo(x0, y0);
+        sCtx.lineTo(x1, y1);
+        sCtx.stroke();
+      }
+      vizRaf = requestAnimationFrame(drawHalo);
+      return;
+    }
+
+    if (vizStyle === 'rings') {
+      const cx = size * 0.5;
+      const cy = size * 0.5;
+      const baseR = rectSize * 0.5;
+      for (let r = 0; r < 3; r++) {
+        const energy = r === 0 ? smoothBass : (r === 1 ? smoothMid : (smoothBass + smoothMid) * 0.5);
+        const breathe = reduced ? 0 : Math.sin(phase * (1.2 + r * 0.35) + r * 1.4) * 3;
+        const rad = baseR + 8 + r * 9 + (isPlaying ? energy * (14 + r * 4) : 0) + breathe;
+        const alpha = isPlaying ? Math.max(0.12, (0.58 - r * 0.16) + energy * 0.25) : Math.max(0.08, 0.28 - r * 0.08);
+        sCtx.strokeStyle = hexToRgba(accentHex, alpha);
+        sCtx.lineWidth = r === 0 ? 2 : 1.25;
+        sCtx.beginPath();
+        sCtx.arc(cx, cy, rad, 0, Math.PI * 2);
+        sCtx.stroke();
+      }
+      vizRaf = requestAnimationFrame(drawHalo);
+      return;
+    }
+
+    if (vizStyle === 'wave') {
+      const pts = [];
+      for (let i = 0; i < SEGMENTS; i++) {
+        const u = i / SEGMENTS;
+        const theta = u * Math.PI * 2;
+        const sym = Math.abs(Math.sin(theta * 2));
+        let binVal = 0;
+        if (bins && isPlaying && bins.length > 0) {
+          const bIdx = Math.min(bins.length - 1, Math.floor(sym * (bins.length * 0.5)));
+          binVal = bins[bIdx] / 255;
+        }
+        const wave = reduced ? 0 : Math.sin(theta * 10 + phase * 4.2) * (isPlaying ? (3 + binVal * 12) : 2.2);
+        const disp = 8 + smoothBass * 6 + wave;
+        const s = sampleRoundedRect(u, insetPad, insetPad, rectSize, radius);
+        pts.push({ x: s.px + s.nx * disp, y: s.py + s.ny * disp });
+      }
+      traceClosedCurve(sCtx, pts);
+      sCtx.fillStyle = hexToRgba(accentHex, isPlaying ? 0.08 + smoothBass * 0.08 : 0.03);
+      sCtx.fill();
+      sCtx.strokeStyle = hexToRgba(accentHex, isPlaying ? 0.72 : 0.28);
+      sCtx.lineWidth = 2.1;
+      sCtx.stroke();
+      vizRaf = requestAnimationFrame(drawHalo);
+      return;
+    }
 
     const primaryPts = new Array(SEGMENTS);
     const echoPts = new Array(SEGMENTS);
@@ -333,7 +468,7 @@ export function initNowPlaying() {
 
       sCtx.strokeStyle = e > 0.34
         ? hexToRgba(accentHex, 0.35 + e * 0.55)
-        : hexToRgba(textHex, 0.12 + e * 0.22);
+        : hexToRgba(activeTickColor, isEmptyCover ? 0.22 + e * 0.24 : 0.12 + e * 0.22);
       sCtx.lineWidth = 1.4;
       sCtx.lineCap = 'round';
       sCtx.beginPath();

@@ -171,3 +171,28 @@ export function normalizeText(str = '') {
 export function stripExtension(filename = '') {
   return filename.replace(/\.[^/.]+$/, '');
 }
+
+/**
+ * Splits multi-artist strings (e.g. "Artist A / Artist B & Artist C")
+ * into individual artist names when splitEnabled is true.
+ */
+export function splitArtistsList(rawArtist = '', splitEnabled = true) {
+  const clean = String(rawArtist || '').trim();
+  if (!clean) return ['Unknown Artist'];
+  if (!splitEnabled) return [clean];
+  const parts = clean
+    .split(/\s*(?:\/|&|;|,|\bfeat\.?\b|\bft\.?\b|\bwith\b|\bx\b)\s*/i)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  // Deduplicate case-insensitively while preserving display casing
+  const seen = new Set();
+  const out = [];
+  for (const p of parts) {
+    const k = p.toLowerCase();
+    if (!seen.has(k)) {
+      seen.add(k);
+      out.push(p);
+    }
+  }
+  return out.length ? out : [clean];
+}

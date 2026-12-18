@@ -144,6 +144,144 @@ html[data-theme="light"][data-accent="emerald"] { --accent: #059669; --on-accent
 html[data-theme="light"][data-accent="rose"]    { --accent: #be123c; --on-accent: #ffffff; }
 html[data-theme="light"][data-accent="amber"]   { --accent: #b45309; --on-accent: #ffffff; }
 
+/* ── Cosmic theme (adapted from Lector-Engine frosted glass blur tokens) ── */
+html[data-theme="cosmic"] {
+  color-scheme: dark;
+  --cosmic-base: #070911;
+  --cosmic-panel-hi: 215, 224, 255;
+  --cosmic-blur: 16px;
+  --bg: #070911;
+  --bg-2: rgba(14, 18, 30, 0.72);
+  --panel: rgba(20, 25, 42, 0.62);
+  --panel-2: rgba(29, 36, 58, 0.68);
+  --panel-3: rgba(40, 49, 78, 0.76);
+  --border: rgba(var(--cosmic-panel-hi), 0.11);
+  --border-2: rgba(var(--cosmic-panel-hi), 0.2);
+  --rim: rgba(var(--cosmic-panel-hi), 0.1);
+  --text: #eef2ff;
+  --dim: #a5b0cf;
+  --muted: #6e7a9c;
+  --danger: #fb7185;
+  --ok: #34d399;
+  --warn: #fbbf24;
+  --scrim: rgba(4, 6, 14, 0.72);
+  --elev-1: 0 2px 10px rgba(0, 0, 0, 0.45);
+  --elev-2: 0 16px 38px rgba(0, 0, 0, 0.52);
+  --elev-3: 0 32px 76px rgba(0, 0, 0, 0.66);
+  --accent: #7c8cff;
+}
+html[data-theme="cosmic"][data-accent="indigo"]  { --accent: #7c8cff; --on-accent: #090c18; }
+html[data-theme="cosmic"][data-accent="slate"]   { --accent: #cbd5e1; --on-accent: #090c18; }
+html[data-theme="cosmic"][data-accent="emerald"] { --accent: #2dd4bf; --on-accent: #06211e; }
+html[data-theme="cosmic"][data-accent="rose"]    { --accent: #fb7185; --on-accent: #240810; }
+html[data-theme="cosmic"][data-accent="amber"]   { --accent: #fbbf24; --on-accent: #221604; }
+
+html[data-theme="cosmic"] .topnav,
+html[data-theme="cosmic"] .sidebar,
+html[data-theme="cosmic"] .playerbar,
+html[data-theme="cosmic"] .modal-card,
+html[data-theme="cosmic"] .studio-sheet,
+html[data-theme="cosmic"] .right-panel {
+  -webkit-backdrop-filter: blur(var(--cosmic-blur));
+  backdrop-filter: blur(var(--cosmic-blur));
+  box-shadow: inset 0 1px 0 rgba(var(--cosmic-panel-hi), 0.1);
+}
+
+/* ── Minimal Light & Dark themes (adapted from Lector-Engine: sharp corners, crisp 1px borders) ── */
+html[data-theme="minimal-light"],
+html[data-theme="minimal"] {
+  color-scheme: light;
+  --bg: #fafafa;
+  --bg-2: #ffffff;
+  --panel: #f4f4f5;
+  --panel-2: #ececef;
+  --panel-3: #e4e4e7;
+  --border: #dcdce0;
+  --border-2: #c4c4cc;
+  --rim: transparent;
+  --text: #09090b;
+  --dim: #52525b;
+  --muted: #71717a;
+  --danger: #dc2626;
+  --ok: #059669;
+  --warn: #b45309;
+  --scrim: rgba(9, 9, 11, 0.36);
+  --elev-1: none;
+  --elev-2: 0 8px 20px -14px rgba(0, 0, 0, 0.22);
+  --elev-3: 0 20px 44px -18px rgba(0, 0, 0, 0.28);
+  --r-sm: 4px;
+  --r-md: 4px;
+  --r-lg: 6px;
+  --r-xl: 8px;
+  --r-pill: 4px;
+  --accent: #18181b;
+  --on-accent: #ffffff;
+}
+html[data-theme="minimal-dark"] {
+  color-scheme: dark;
+  --bg: #0a0a0c;
+  --bg-2: #111114;
+  --panel: #17171b;
+  --panel-2: #1f1f25;
+  --panel-3: #292930;
+  --border: #27272e;
+  --border-2: #3a3a44;
+  --rim: transparent;
+  --text: #f4f4f5;
+  --dim: #a1a1aa;
+  --muted: #71717a;
+  --danger: #f87171;
+  --ok: #34d399;
+  --warn: #fbbf24;
+  --scrim: rgba(0, 0, 0, 0.72);
+  --elev-1: none;
+  --elev-2: 0 12px 24px -14px rgba(0, 0, 0, 0.65);
+  --elev-3: 0 24px 52px -18px rgba(0, 0, 0, 0.8);
+  --r-sm: 4px;
+  --r-md: 4px;
+  --r-lg: 6px;
+  --r-xl: 8px;
+  --r-pill: 4px;
+  --accent: #f4f4f5;
+  --on-accent: #0a0a0c;
+}
+
+html[data-theme="minimal-light"][data-accent="indigo"],
+html[data-theme="minimal"][data-accent="indigo"]  { --accent: #4338ca; --on-accent: #ffffff; }
+html[data-theme="minimal-light"][data-accent="slate"],
+html[data-theme="minimal"][data-accent="slate"]   { --accent: #18181b; --on-accent: #ffffff; }
+html[data-theme="minimal-light"][data-accent="emerald"],
+html[data-theme="minimal"][data-accent="emerald"] { --accent: #047857; --on-accent: #ffffff; }
+html[data-theme="minimal-light"][data-accent="rose"],
+html[data-theme="minimal"][data-accent="rose"]    { --accent: #be123c; --on-accent: #ffffff; }
+html[data-theme="minimal-light"][data-accent="amber"],
+html[data-theme="minimal"][data-accent="amber"]   { --accent: #b45309; --on-accent: #ffffff; }
+
+html[data-theme="minimal-dark"][data-accent="indigo"]  { --accent: #818cf8; --on-accent: #0a0a0c; }
+html[data-theme="minimal-dark"][data-accent="slate"]   { --accent: #e4e4e7; --on-accent: #0a0a0c; }
+html[data-theme="minimal-dark"][data-accent="emerald"] { --accent: #34d399; --on-accent: #0a0a0c; }
+html[data-theme="minimal-dark"][data-accent="rose"]    { --accent: #fb7185; --on-accent: #0a0a0c; }
+html[data-theme="minimal-dark"][data-accent="amber"]   { --accent: #fbbf24; --on-accent: #0a0a0c; }
+
+/* Authentic Lector-Engine sharp geometry across all controls & surfaces in Minimal themes */
+:is(html[data-theme="minimal"], html[data-theme="minimal-light"], html[data-theme="minimal-dark"]) :is(.btn, .icon-btn, .nav-link, .sb-item, .search input, .select, .num-input, .card, .card-art, .collage-card, .collage-art, .pop-card-art, .mix-card, .mix-cover, .stats-kpi, .stats-card, .t-row, .t-art, .cat-pill, .seg, .seg-btn, .preview-card, .modal-sheet, .studio-sheet, .set-row, .ctx-menu, .import-bar, .np-dock, .np-vol-pill, .view-mode-toggle, .vm-btn) {
+  border-radius: 4px !important;
+}
+:is(html[data-theme="minimal"], html[data-theme="minimal-light"], html[data-theme="minimal-dark"]) :is(.modal-sheet, .studio-sheet) {
+  border-radius: 6px !important;
+  border-color: var(--border-2);
+}
+:is(html[data-theme="minimal"], html[data-theme="minimal-light"], html[data-theme="minimal-dark"]) :is(.btn, .select, .search input) {
+  border-color: var(--border-2);
+  box-shadow: none;
+}
+:is(html[data-theme="minimal"], html[data-theme="minimal-light"], html[data-theme="minimal-dark"]) .switch {
+  border-radius: 3px !important;
+}
+:is(html[data-theme="minimal"], html[data-theme="minimal-light"], html[data-theme="minimal-dark"]) .switch::after {
+  border-radius: 2px !important;
+}
+
 /* Lyric size overrides */
 html[data-lyric-size="small"] { --lyr-fs: 13px; --lyr-fs-a: 14px; --np-lyr-fs: 15px; --np-lyr-fs-a: 17px; }
 html[data-lyric-size="large"] { --lyr-fs: 15px; --lyr-fs-a: 17px; --np-lyr-fs: 22px; --np-lyr-fs-a: 28px; }

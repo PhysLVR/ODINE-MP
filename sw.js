@@ -1,4 +1,4 @@
-const CACHE_NAME = 'odine-shell-v1.6.1';
+const CACHE_NAME = 'odine-shell-v1.7.6';
 const IS_LOCAL_DEV = self.location.hostname === '127.0.0.1' || self.location.hostname === 'localhost';
 
 const APP_SHELL = [
@@ -21,6 +21,7 @@ const APP_SHELL = [
   './src/core/eventBus.js',
   './src/core/store.js',
   './src/core/utils.js',
+  './src/core/artistPhotos.js',
   './src/core/importer.js',
   './src/core/importWorker.js',
   './src/i18n/index.js',
@@ -45,6 +46,7 @@ const APP_SHELL = [
   './src/ui/renderer.js',
   './src/ui/playerBar.js',
   './src/ui/rightPanel.js',
+  './src/ui/customSelect.js',
   './src/ui/nowPlaying.js',
   './src/ui/lyricsStudio.js',
   './src/ui/audioDrawer.js',

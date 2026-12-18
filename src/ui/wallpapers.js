@@ -28,6 +28,16 @@ let currentId = '';
 let pointer = { x: 0, y: 0, active: false };
 let customDataUrlCache = null;
 
+export async function hasCustomWallpaper() {
+  if (customDataUrlCache) return true;
+  const saved = await db.getMeta('customWallpaper', null).catch(() => null);
+  if (saved) {
+    customDataUrlCache = saved;
+    return true;
+  }
+  return false;
+}
+
 function ensureLayer() {
   if (layerEl && layerEl.isConnected) return layerEl;
   const existing = document.getElementById('odine-wallpaper-layer');

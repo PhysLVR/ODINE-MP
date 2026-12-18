@@ -30,18 +30,34 @@ export function renderLyricsInto(container) {
   const activeIdx = store.get('activeLyricIndex');
 
   if (!lyrics || !lyrics.lines.length) {
-    container.innerHTML = `
-      <div class="lyric-empty">
-        ${icon('i-lyrics')}
-        <p style="font-weight:500; color:var(--dim)">${escapeHtml(t('panel.noLyricsTitle'))}</p>
-        <p style="font-size:12px">${escapeHtml(t('panel.noLyricsDesc'))}</p>
-        <div style="display:flex; gap:8px; flex-wrap:wrap; justify-content:center; margin-top:4px;">
-          <button class="btn btn-primary" type="button" data-action="fetch-lrclib">${escapeHtml(t('panel.fetchLrclib'))}</button>
-          <button class="btn" type="button" data-action="open-lyrics-studio">${escapeHtml(t('panel.openStudio'))}</button>
-          <button class="btn" type="button" data-action="import-lrc">${escapeHtml(t('panel.importLrc'))}</button>
+    const curTrack = store.getCurrentTrack();
+    const isInst = Boolean(curTrack?.isInstrumental);
+    if (isInst) {
+      container.innerHTML = `
+        <div class="lyr-state-card is-instrumental">
+          <div class="lyr-state-icon">${icon('i-music')}</div>
+          <p class="lyr-state-title">${escapeHtml(t('panel.instrumentalTitle'))}</p>
+          <p class="lyr-state-desc">${escapeHtml(t('panel.instrumentalDesc'))}</p>
+          <div class="lyr-state-actions">
+            <button class="btn" type="button" data-action="fetch-lrclib">${escapeHtml(t('panel.fetchLrclib'))}</button>
+            <button class="btn" type="button" data-action="open-lyrics-studio">${escapeHtml(t('panel.openStudio'))}</button>
+          </div>
         </div>
-      </div>
-    `;
+      `;
+    } else {
+      container.innerHTML = `
+        <div class="lyr-state-card">
+          <div class="lyr-state-icon">${icon('i-lyrics')}</div>
+          <p class="lyr-state-title">${escapeHtml(t('panel.noLyricsTitle'))}</p>
+          <p class="lyr-state-desc">${escapeHtml(t('panel.noLyricsDesc'))}</p>
+          <div class="lyr-state-actions">
+            <button class="btn btn-primary" type="button" data-action="fetch-lrclib">${escapeHtml(t('panel.fetchLrclib'))}</button>
+            <button class="btn" type="button" data-action="open-lyrics-studio">${escapeHtml(t('panel.openStudio'))}</button>
+            <button class="btn" type="button" data-action="import-lrc">${escapeHtml(t('panel.importLrc'))}</button>
+          </div>
+        </div>
+      `;
+    }
     return;
   }
 
@@ -262,8 +278,17 @@ export function renderQueue() {
   }
 
   let totalSec = 0;
-  host.innerHTML = items.map((tr, idx) => {
-    totalSec += tr.duration || 0;
+  for (let i = 0; i < items.length; i++) totalSec += items[i].duration || 0;
+
+  // Smart windowed render for smooth 60fps panel opening on large libraries
+  const MAX_VISIBLE = 60;
+  const curIdx = items.findIndex((tr) => tr.id === currentId);
+  const startIdx = curIdx > 15 ? Math.min(curIdx - 10, Math.max(0, items.length - MAX_VISIBLE)) : 0;
+  const sliceEnd = Math.min(items.length, startIdx + MAX_VISIBLE);
+  const visible = items.slice(startIdx, sliceEnd);
+
+  host.innerHTML = visible.map((tr, relIdx) => {
+    const idx = startIdx + relIdx;
     const isCur = tr.id === currentId;
     return `
       <div class="q-row ${isCur ? 'q-current' : ''}" role="listitem" draggable="true" data-q-idx="${idx}" data-track-id="${escapeHtml(tr.id)}">
@@ -280,7 +305,7 @@ export function renderQueue() {
         </button>
       </div>
     `;
-  }).join('');
+  }).join('') + (items.length > MAX_VISIBLE ? `<div class="q-more-note">${escapeHtml(t('views.trackCount', { count: items.length }))} · ${sliceEnd - startIdx} shown</div>` : '');
 
   if (foot) {
     foot.textContent = `${t('views.trackCount', { count: items.length })} · ${formatTime(totalSec, useFa)}`;

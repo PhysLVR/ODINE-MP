@@ -21,14 +21,19 @@ function attachSeekHandler(barEl) {
 
   barEl.addEventListener('pointerdown', (e) => {
     dragging = true;
+    barEl.classList.add('is-dragging');
     barEl.setPointerCapture(e.pointerId);
     seekFromEvent(e);
   });
   barEl.addEventListener('pointermove', (e) => {
     if (dragging) seekFromEvent(e);
   });
-  barEl.addEventListener('pointerup', () => { dragging = false; });
-  barEl.addEventListener('pointercancel', () => { dragging = false; });
+  const endDrag = () => {
+    dragging = false;
+    barEl.classList.remove('is-dragging');
+  };
+  barEl.addEventListener('pointerup', endDrag);
+  barEl.addEventListener('pointercancel', endDrag);
 }
 
 export function initPlayerBar(handlers) {
@@ -46,12 +51,28 @@ export function initPlayerBar(handlers) {
   attachSeekHandler(pbSeek);
   attachSeekHandler(document.getElementById('np-seek'));
 
-  // Sync play/pause buttons
+  // Clicking an artist name inside Now Playing closes Now Playing and opens their dedicated page
+  document.getElementById('np-sub')?.addEventListener('click', (e) => {
+    const link = e.target.closest('[data-np-artist]');
+    if (!link) return;
+    const name = link.dataset.npArtist;
+    if (!name) return;
+    bus.emit('nowplaying:close');
+    store.set('activeArtistName', name);
+    handlers.setView('artists');
+  });
+
+  // Sync play/pause buttons + OS MediaSession playbackState
   const updatePlayBtns = (playing) => {
     document.querySelectorAll('.js-play').forEach((btn) => {
       btn.setAttribute('aria-pressed', String(playing));
       btn.setAttribute('aria-label', playing ? t('player.pause') : t('player.play'));
     });
+    if ('mediaSession' in navigator) {
+      try {
+        navigator.mediaSession.playbackState = playing ? 'playing' : 'paused';
+      } catch { /* unsupported */ }
+    }
   };
 
   // Sync track metadata across PlayerBar + NowPlaying + MediaSession (with classy cross-fade)
@@ -70,15 +91,36 @@ export function initPlayerBar(handlers) {
       return `<div class="np-empty-emblem" aria-hidden="true"><div class="np-empty-wave"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div></div>`;
     }
     if (style === 'monogram') {
-      const rawTitle = (track?.title || 'O').trim();
-      const firstChar = Array.from(rawTitle)[0]?.toUpperCase() || 'O';
       const fmt = (track?.format || 'AUDIO').toUpperCase();
-      return `<div class="np-empty-emblem" aria-hidden="true"><div class="np-empty-monogram"><span class="np-empty-letter">${firstChar}</span><span class="np-empty-tag">${fmt}</span></div></div>`;
+      return `<div class="np-empty-emblem" aria-hidden="true"><div class="np-empty-od">
+        <svg viewBox="0 0 180 180" fill="none" aria-hidden="true">
+          <defs>
+            <linearGradient id="od-g1" x1="20" y1="20" x2="160" y2="160" gradientUnits="userSpaceOnUse">
+              <stop offset="0%" stop-color="currentColor" stop-opacity="0.95"/>
+              <stop offset="100%" stop-color="currentColor" stop-opacity="0.45"/>
+            </linearGradient>
+          </defs>
+          <circle cx="90" cy="90" r="76" stroke="currentColor" stroke-opacity="0.08" stroke-width="1"/>
+          <circle cx="90" cy="90" r="64" stroke="currentColor" stroke-opacity="0.12" stroke-width="1.2" stroke-dasharray="3 5"/>
+          <circle cx="90" cy="90" r="52" stroke="currentColor" stroke-opacity="0.1" stroke-width="1"/>
+          <circle cx="70" cy="90" r="26" stroke="url(#od-g1)" stroke-width="8.5"/>
+          <circle cx="70" cy="90" r="5" fill="currentColor" fill-opacity="0.82"/>
+          <path d="M98 64 L98 116 L111 116 C127 116 138 105 138 90 C138 75 127 64 111 64 Z" stroke="url(#od-g1)" stroke-width="8.5" stroke-linejoin="round" fill="none"/>
+          <rect x="46" y="132" width="3" height="10" rx="1.5" fill="currentColor" fill-opacity="0.35"/>
+          <rect x="53" y="128" width="3" height="18" rx="1.5" fill="currentColor" fill-opacity="0.55"/>
+          <rect x="60" y="133" width="3" height="8" rx="1.5" fill="currentColor" fill-opacity="0.4"/>
+          <rect x="117" y="133" width="3" height="8" rx="1.5" fill="currentColor" fill-opacity="0.4"/>
+          <rect x="124" y="128" width="3" height="18" rx="1.5" fill="currentColor" fill-opacity="0.55"/>
+          <rect x="131" y="132" width="3" height="10" rx="1.5" fill="currentColor" fill-opacity="0.35"/>
+        </svg>
+        <span class="np-empty-tag">${fmt}</span>
+      </div></div>`;
     }
     // Default: 'aurora'
     return `<div class="np-empty-emblem" aria-hidden="true"><div class="np-empty-aurora"><div class="np-empty-aurora-ring"><div class="np-empty-aurora-core"></div></div></div></div>`;
   };
 
+  const npFavBtn = document.getElementById('np-fav-btn');
   const applyTrackDom = (track, isFav) => {
     const hasCover = Boolean(track?.cover);
     if (pbTitle) pbTitle.textContent = track ? track.title : t('player.noTrack');
@@ -91,6 +133,10 @@ export function initPlayerBar(handlers) {
       pbFav.setAttribute('aria-pressed', String(isFav));
       pbFav.classList.toggle('on', isFav);
     }
+    if (npFavBtn) {
+      npFavBtn.setAttribute('aria-pressed', String(isFav));
+      npFavBtn.classList.toggle('on', isFav);
+    }
 
     const npTitle = document.getElementById('np-title');
     const npSub = document.getElementById('np-sub');
@@ -98,7 +144,21 @@ export function initPlayerBar(handlers) {
     const npBg = document.getElementById('np-bg');
     const npFile = document.getElementById('np-file');
     if (npTitle) npTitle.textContent = track ? track.title : t('player.noTrack');
-    if (npSub) npSub.textContent = track ? `${track.artist}${track.album ? ` · ${track.album}` : ''}` : '';
+    if (npSub) {
+      if (track) {
+        const splitEnabled = store.get('settings')?.splitArtists !== false;
+        const rawArtist = track.artist || 'Unknown';
+        const parts = splitEnabled
+          ? rawArtist.split(/\s*(?:\/|&|,|feat\.?|ft\.?|×)\s*/i).map((s) => s.trim()).filter(Boolean)
+          : [rawArtist];
+        const artistHtml = parts
+          .map((name) => `<span class="artist-link np-artist-link" data-np-artist="${name.replace(/"/g, '&quot;')}">${name.replace(/</g, '&lt;')}</span>`)
+          .join(', ');
+        npSub.innerHTML = `${artistHtml}${track.album ? ` · ${track.album.replace(/</g, '&lt;')}` : ''}`;
+      } else {
+        npSub.textContent = '';
+      }
+    }
     if (npCover) {
       npCover.className = `art ph-${track?.ph || 1} np-cover${hasCover ? '' : ' is-empty'}`;
       npCover.innerHTML = hasCover ? `<img src="${track.cover}" alt="" decoding="sync">` : getEmptyCoverMarkup(track);
@@ -119,18 +179,21 @@ export function initPlayerBar(handlers) {
       }
     }, 90);
 
-    // Coalesce OS MediaSession IPC calls (can stall main thread on rapid skips)
+    // Coalesce OS MediaSession IPC calls (required for Windows taskbar thumbnail controls)
     if (mediaSessionTimer) clearTimeout(mediaSessionTimer);
     if ('mediaSession' in navigator && track) {
       mediaSessionTimer = setTimeout(() => {
         mediaSessionTimer = null;
-        navigator.mediaSession.metadata = new MediaMetadata({
-          title: track.title,
-          artist: track.artist,
-          album: track.album || '',
-          artwork: track.cover ? [{ src: track.cover }] : []
-        });
-      }, 160);
+        try {
+          navigator.mediaSession.metadata = new MediaMetadata({
+            title: track.title || '',
+            artist: track.artist || '',
+            album: track.album || '',
+            artwork: track.cover ? [{ src: track.cover, sizes: '512x512' }] : []
+          });
+          navigator.mediaSession.playbackState = store.get('isPlaying') ? 'playing' : 'paused';
+        } catch { /* unsupported */ }
+      }, 120);
     }
   };
 
@@ -292,6 +355,7 @@ export function initPlayerBar(handlers) {
   const npThumb = document.getElementById('np-seek-thumb');
   let lastCurStr = '';
   let lastDurStr = '';
+  let lastPosSyncAt = 0;
 
   const updateProgress = (currentTime, duration) => {
     const useFa = store.get('settings').lang === 'fa' && store.get('settings').persianDigits;
@@ -316,6 +380,19 @@ export function initPlayerBar(handlers) {
       lastDurStr = durStr;
       if (pbDur) pbDur.textContent = durStr;
       if (npDur) npDur.textContent = durStr;
+    }
+
+    // Throttled OS MediaSession position state sync (helps Windows SMTC & taskbar preview)
+    const now = performance.now();
+    if ('mediaSession' in navigator && typeof navigator.mediaSession.setPositionState === 'function' && duration > 0 && now - lastPosSyncAt > 1000) {
+      lastPosSyncAt = now;
+      try {
+        navigator.mediaSession.setPositionState({
+          duration: Math.max(0, duration),
+          playbackRate: 1,
+          position: Math.max(0, Math.min(duration, currentTime))
+        });
+      } catch { /* unsupported */ }
     }
   };
 
@@ -389,17 +466,36 @@ export function initPlayerBar(handlers) {
       if (id) handlers.toggleFavorite(id);
     });
   }
+  if (npFavBtn) {
+    npFavBtn.addEventListener('click', () => {
+      const id = store.get('currentTrackId');
+      if (id) handlers.toggleFavorite(id);
+    });
+  }
+
+  const applyVolume = (rawVal) => {
+    const clamped = Math.max(0, Math.min(100, Math.round(rawVal)));
+    const v = clamped / 100;
+    store.set('volume', v);
+    store.set('muted', false);
+    audioEngine.setVolume(v);
+    audioEngine.setMuted(false);
+    volRanges.forEach((r) => { r.value = String(clamped); });
+    document.querySelectorAll('.js-mute').forEach((b) => b.classList.remove('on'));
+  };
 
   volRanges.forEach((range) => {
     range.value = String(Math.round(store.get('volume') * 100));
     range.addEventListener('input', (e) => {
-      const v = Number(e.target.value) / 100;
-      store.set('volume', v);
-      store.set('muted', false);
-      audioEngine.setVolume(v);
-      audioEngine.setMuted(false);
-      volRanges.forEach((r) => { if (r !== e.target) r.value = e.target.value; });
+      applyVolume(Number(e.target.value));
     });
+    const host = range.closest('.vol, .np-vol-pill') || range;
+    host.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      const delta = e.deltaY < 0 ? 5 : -5;
+      const cur = Math.round((store.get('volume') || 0) * 100);
+      applyVolume(cur + delta);
+    }, { passive: false });
   });
 
   document.querySelectorAll('.js-mute').forEach((btn) => {
@@ -411,14 +507,35 @@ export function initPlayerBar(handlers) {
     });
   });
 
-  // MediaSession hardware key support
+  // MediaSession hardware key & Windows taskbar thumbnail controls support
   if ('mediaSession' in navigator) {
-    try {
-      navigator.mediaSession.setActionHandler('play', () => handlers.togglePlay());
-      navigator.mediaSession.setActionHandler('pause', () => handlers.togglePlay());
-      navigator.mediaSession.setActionHandler('previoustrack', () => handlers.prevTrack());
-      navigator.mediaSession.setActionHandler('nexttrack', () => handlers.nextTrack());
-    } catch { /* unsupported handler */ }
+    const safeHandler = (action, fn) => {
+      try { navigator.mediaSession.setActionHandler(action, fn); } catch { /* unsupported */ }
+    };
+    safeHandler('play', () => {
+      if (!store.get('isPlaying')) handlers.togglePlay();
+    });
+    safeHandler('pause', () => {
+      if (store.get('isPlaying')) handlers.togglePlay();
+    });
+    safeHandler('previoustrack', () => handlers.prevTrack());
+    safeHandler('nexttrack', () => handlers.nextTrack());
+    safeHandler('seekbackward', (details) => {
+      const step = details?.seekOffset || 10;
+      const dur = store.get('duration') || 0;
+      if (dur > 0) audioEngine.seek(Math.max(0, (store.get('currentTime') || 0) - step));
+    });
+    safeHandler('seekforward', (details) => {
+      const step = details?.seekOffset || 10;
+      const dur = store.get('duration') || 0;
+      if (dur > 0) audioEngine.seek(Math.min(dur, (store.get('currentTime') || 0) + step));
+    });
+    safeHandler('seekto', (details) => {
+      if (typeof details?.seekTime === 'number' && Number.isFinite(details.seekTime)) {
+        const dur = store.get('duration') || 0;
+        audioEngine.seek(Math.max(0, dur > 0 ? Math.min(dur, details.seekTime) : details.seekTime));
+      }
+    });
   }
 
   // Event subscriptions

@@ -199,6 +199,13 @@
   <symbol id="i-upload" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="M17 8l-5-5-5 5"/><path d="M12 3v12"/></symbol>
   <symbol id="i-translate" viewBox="0 0 24 24"><path d="M5 8l6 6"/><path d="M4 14l6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="M22 22l-5-10-5 10"/><path d="M14 18h6"/></symbol>
   <symbol id="i-embed" viewBox="0 0 24 24"><path d="M12 3v11"/><path d="M8 10l4 4 4-4"/><path d="M4 15v3a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3v-3"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2.5M12 19.5V22M4.93 4.93l1.77 1.77M17.3 17.3l1.77 1.77M2 12h2.5M19.5 12H22M4.93 19.07l1.77-1.77M17.3 6.7l1.77-1.77"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3a7 7 0 0 0 9.79 9.79z"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01"/></symbol>
+  <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20h16"/><rect x="6" y="11" width="3" height="6" rx="1"/><rect x="10.5" y="7" width="3" height="10" rx="1"/><rect x="15" y="4" width="3" height="13" rx="1"/></symbol>
+  <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/><path d="M3 17l9 5 9-5"/></symbol>
+  <symbol id="i-panel-left" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></symbol>
 </svg>
 
 <!-- Hidden File Pickers -->
@@ -222,10 +229,13 @@
 
   <!-- Top Navigation -->
   <header class="topnav" data-region="topnav">
-    <div class="brand" data-view="home" role="button" tabindex="0">
-      <img class="brand-mark" src="./assets/logo-mark.svg" alt="ODINE">
+    <button class="brand brand-toggle-btn" id="btn-sidebar-toggle" type="button" title="Toggle sidebar (B)" aria-label="Toggle sidebar" aria-expanded="true">
+      <span class="brand-logo" aria-hidden="true">
+        <img class="brand-mark" src="./assets/logo-mark.svg" alt="ODINE">
+        <svg class="icon toggle-glyph" aria-hidden="true"><use href="#i-panel-left"/></svg>
+      </span>
       <span class="brand-text">ODINE</span>
-    </div>
+    </button>
 
     <nav class="primary-nav" data-region="primary-nav" aria-label="Primary">
       <button class="nav-link active" type="button" data-view="home" aria-pressed="true" data-i18n="nav.home">خانه</button>
@@ -246,8 +256,9 @@
         <svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg>
       </button>
 
-      <button class="icon-btn" type="button" data-action="open-audio-lab" data-i18n-aria="nav.audioLab" data-i18n-title="nav.audioLab" aria-label="Audio Lab" title="آزمایشگاه صدا">
-        <svg class="icon" aria-hidden="true"><use href="#i-sliders"/></svg>
+      <button class="icon-btn theme-toggle-btn" type="button" data-action="toggle-theme" aria-label="Toggle theme" title="Toggle theme">
+        <svg class="icon i-sun" aria-hidden="true"><use href="#i-sun"/></svg>
+        <svg class="icon i-moon" aria-hidden="true"><use href="#i-moon"/></svg>
       </button>
 
 
@@ -259,9 +270,10 @@
 
   <!-- Workspace -->
   <div class="workspace" data-region="workspace">
+    <div class="sidebar-backdrop" id="sidebar-backdrop" hidden></div>
 
     <!-- Sidebar -->
-    <aside class="sidebar" data-region="sidebar">
+    <aside class="sidebar" id="sidebar" data-region="sidebar">
       <section aria-labelledby="sb-lib-label">
         <h2 class="sb-label" id="sb-lib-label" data-i18n="sidebar.library">کتابخانه</h2>
         <button class="sb-item active" type="button" data-view="home" aria-pressed="true">
@@ -288,6 +300,10 @@
           <span data-i18n="nav.favorites">موردعلاقه‌ها</span>
           <span class="sb-count" id="sb-count-favs">0</span>
         </button>
+        <button class="sb-item" type="button" data-view="stats" aria-pressed="false">
+          <svg class="icon" aria-hidden="true"><use href="#i-chart"/></svg>
+          <span data-i18n="nav.stats">Stats</span>
+        </button>
       </section>
 
       <section aria-labelledby="sb-pl-label">
@@ -313,9 +329,19 @@
           <svg class="icon" aria-hidden="true"><use href="#i-folder-plus"/></svg>
           <span data-i18n="sidebar.addFolder">افزودن پوشه</span>
         </button>
+      </section>
+
+      <section aria-labelledby="sb-utils-label">
+        <h2 class="sb-label" id="sb-utils-label" data-i18n="sidebar.tools">Tools</h2>
         <button class="sb-item is-quiet" type="button" data-action="open-lyrics-studio">
           <svg class="icon" aria-hidden="true"><use href="#i-lyrics"/></svg>
-          <span data-i18n="nav.lyricsStudio">استودیو لیریک</span>
+          <span data-i18n="nav.lyricsStudio">استودیو متن</span>
+        </button>
+        <button class="sb-item is-quiet sb-batch-btn" id="sb-batch-btn" type="button" data-action="open-batch-lyrics">
+          <span class="sb-batch-fill" aria-hidden="true"></span>
+          <svg class="icon" aria-hidden="true"><use href="#i-layers"/></svg>
+          <span data-i18n="nav.batchLyrics">پردازش گروهی متن</span>
+          <span class="sb-batch-pct t-num" id="sb-batch-pct">0%</span>
         </button>
       </section>
     </aside>
@@ -355,12 +381,15 @@
             <p class="view-count t-num" id="songs-count"></p>
           </div>
           <div class="view-actions">
-            <div class="view-mode-toggle" role="group" aria-label="View mode">
-              <button class="vm-btn active" id="songs-vm-list" type="button" data-songs-vm="list" title="List view">
-                <svg class="icon i-16" aria-hidden="true"><use href="#i-queue"/></svg>
+            <div class="view-mode-toggle" id="songs-vm-toggle" role="group" aria-label="View mode" style="--vm-idx: 0;">
+              <button class="vm-btn active" id="songs-vm-list" type="button" data-songs-vm="list" data-i18n-title="views.listView" title="List view">
+                <svg class="icon i-16" aria-hidden="true"><use href="#i-list"/></svg>
               </button>
-              <button class="vm-btn" id="songs-vm-collage" type="button" data-songs-vm="collage" title="Collage view">
-                <svg class="icon i-16" aria-hidden="true"><use href="#i-album"/></svg>
+              <button class="vm-btn" id="songs-vm-collage" type="button" data-songs-vm="collage" data-i18n-title="views.collageView" title="Collage view">
+                <svg class="icon i-16" aria-hidden="true"><use href="#i-grid"/></svg>
+              </button>
+              <button class="vm-btn" id="songs-vm-treemap" type="button" data-songs-vm="treemap" data-i18n-title="views.treemapView" title="Mosaic view">
+                <svg class="icon i-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="10" height="11" rx="1.5"/><rect x="15" y="3" width="6" height="6" rx="1.5"/><rect x="15" y="11" width="6" height="10" rx="1.5"/><rect x="3" y="16" width="10" height="5" rx="1.5"/></svg>
               </button>
             </div>
             <span class="select-wrap">
@@ -431,6 +460,17 @@
         </header>
         <div id="view-favorites-body"></div>
       </section>
+
+      <!-- STATS -->
+      <section class="view" data-view="stats">
+        <header class="view-header">
+          <div>
+            <h1 data-i18n="views.stats">Listening Stats</h1>
+            <p class="view-count t-num" id="stats-count"></p>
+          </div>
+        </header>
+        <div id="view-stats-body"></div>
+      </section>
     </main>
 
     <!-- Right Panel (Synced Lyrics / Queue) -->
@@ -478,14 +518,16 @@
   <!-- Bottom Player Bar -->
   <footer class="player-bar" data-region="player-bar">
     <div class="pb-left">
-      <button class="pb-cover" type="button" data-action="open-nowplaying" data-i18n-aria="player.nowPlaying" aria-label="Now Playing">
-        <span class="art ph-1" aria-hidden="true"></span>
-        <span class="co-expand" aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg></span>
+      <button class="pb-now-trigger" type="button" data-action="open-nowplaying" data-i18n-aria="player.nowPlaying" aria-label="Now Playing">
+        <span class="pb-cover">
+          <span class="art ph-1" aria-hidden="true"></span>
+          <span class="co-expand" aria-hidden="true"><svg class="icon" aria-hidden="true"><use href="#i-expand"/></svg></span>
+        </span>
+        <span class="pb-meta">
+          <span class="pb-title ell" data-i18n="player.noTrack">آهنگی انتخاب نشده</span>
+          <span class="pb-artist ell" data-i18n="app.tagline">پخش‌کننده موسیقی محلی</span>
+        </span>
       </button>
-      <div class="pb-meta">
-        <p class="pb-title ell" data-i18n="player.noTrack">آهنگی انتخاب نشده</p>
-        <p class="pb-artist ell" data-i18n="app.tagline">پخش‌کننده موسیقی محلی</p>
-      </div>
       <button class="icon-btn js-fav" type="button" aria-pressed="false" data-i18n-aria="table.favorite" aria-label="Favorite">
         <svg class="icon i-16" aria-hidden="true"><use href="#i-heart"/></svg>
       </button>
@@ -591,8 +633,15 @@
 
     <div class="np-right">
       <div class="np-meta">
-        <p class="np-title" id="np-title">—</p>
-        <p class="np-sub" id="np-sub"></p>
+        <div class="np-meta-row">
+          <div class="np-meta-text">
+            <p class="np-title" id="np-title">—</p>
+            <p class="np-sub" id="np-sub"></p>
+          </div>
+          <button class="icon-btn js-fav np-fav-btn" id="np-fav-btn" type="button" aria-pressed="false" data-i18n-aria="table.favorite" aria-label="Favorite">
+            <svg class="icon i-20" aria-hidden="true"><use href="#i-heart"/></svg>
+          </button>
+        </div>
       </div>
 
       <div class="np-progress">
@@ -661,7 +710,7 @@
   </div>
 
   <footer class="np-footer">
-    <div class="vol">
+    <div class="vol np-vol-pill">
       <button class="icon-btn js-mute" type="button" aria-label="Mute">
         <svg class="icon i-16" aria-hidden="true"><use href="#i-volume"/></svg>
       </button>
@@ -996,6 +1045,10 @@
           <svg class="icon" aria-hidden="true"><use href="#i-folder"/></svg>
           <span data-i18n="settings.library">کتابخانه و PWA</span>
         </button>
+        <button class="set-tab" type="button" data-set-tab="about">
+          <svg class="icon" aria-hidden="true"><use href="#i-disc"/></svg>
+          <span data-i18n="settings.about">درباره</span>
+        </button>
       </nav>
 
       <div class="settings-panes">
@@ -1023,6 +1076,9 @@
               <select class="select" id="set-theme">
                 <option value="dark" data-i18n="settings.themeDark">تاریک</option>
                 <option value="light" data-i18n="settings.themeLight">روشن</option>
+                <option value="cosmic" data-i18n="settings.themeCosmic">کهکشانی (Cosmic)</option>
+                <option value="minimal-dark" data-i18n="settings.themeMinimalDark">Minimal Dark</option>
+                <option value="minimal-light" data-i18n="settings.themeMinimalLight">Minimal Light</option>
                 <option value="system" data-i18n="settings.themeSystem">هماهنگ با سیستم</option>
               </select>
               <svg class="icon" aria-hidden="true"><use href="#i-chev-down"/></svg>
@@ -1041,17 +1097,23 @@
               <svg class="icon" aria-hidden="true"><use href="#i-chev-down"/></svg>
             </span>
           </div>
-          <div class="set-row">
+          <div class="set-row set-row-stack">
             <span class="set-name" data-i18n="settings.emptyCover">طرح بدون کاور</span>
-            <span class="select-wrap">
-              <select class="select" id="set-empty-cover">
-                <option value="aurora" data-i18n="settings.emptyCovers.aurora">هاله مینیمال</option>
-                <option value="vinyl" data-i18n="settings.emptyCovers.vinyl">صفحه وینیل</option>
-                <option value="wave" data-i18n="settings.emptyCovers.wave">امواج صوتی</option>
-                <option value="monogram" data-i18n="settings.emptyCovers.monogram">تایپوگرافی (حرف اول)</option>
-              </select>
-              <svg class="icon" aria-hidden="true"><use href="#i-chev-down"/></svg>
-            </span>
+            <div class="preview-card-grid" id="set-empty-cover-grid" role="radiogroup" aria-label="Empty cover style">
+              <button class="preview-card" type="button" data-cover-style="aurora"><span class="preview-thumb"><span class="pv-cov-aurora"></span></span><span class="preview-card-lbl">Aurora</span></button>
+              <button class="preview-card" type="button" data-cover-style="vinyl"><span class="preview-thumb"><span class="pv-cov-vinyl"></span></span><span class="preview-card-lbl">Vinyl</span></button>
+              <button class="preview-card" type="button" data-cover-style="wave"><span class="preview-thumb"><span class="pv-cov-wave"><i></i><i></i><i></i><i></i><i></i></span></span><span class="preview-card-lbl">Wave</span></button>
+              <button class="preview-card" type="button" data-cover-style="monogram"><span class="preview-thumb"><span class="pv-cov-mono">A</span></span><span class="preview-card-lbl">Monogram</span></button>
+            </div>
+          </div>
+          <div class="set-row set-row-stack">
+            <span class="set-name" data-i18n="settings.visualizerStyle">Visualizer</span>
+            <div class="preview-card-grid" id="set-viz-grid" role="radiogroup" aria-label="Visualizer style">
+              <button class="preview-card" type="button" data-viz-style="halo"><span class="preview-thumb"><span class="pv-viz-halo"></span></span><span class="preview-card-lbl">Halo</span></button>
+              <button class="preview-card" type="button" data-viz-style="bars"><span class="preview-thumb"><span class="pv-viz-bars"><i></i><i></i><i></i><i></i><i></i></span></span><span class="preview-card-lbl">Spectrum</span></button>
+              <button class="preview-card" type="button" data-viz-style="rings"><span class="preview-thumb"><span class="pv-viz-rings"><i></i><i></i><i></i></span></span><span class="preview-card-lbl">Rings</span></button>
+              <button class="preview-card" type="button" data-viz-style="wave"><span class="preview-thumb"><span class="pv-viz-wave"><svg viewBox="0 0 40 24"><path d="M2 12 Q10 3 20 12 T38 12"/></svg></span></span><span class="preview-card-lbl">Waveform</span></button>
+            </div>
           </div>
           <div class="set-row">
             <span class="set-name" data-i18n="settings.reduceMotion">کاهش انیمیشن‌ها</span>
@@ -1094,6 +1156,44 @@
           <div class="set-row">
             <span class="set-name" data-i18n="settings.normalize">نرمال‌سازی صدا</span>
             <button class="switch" id="set-normalize" type="button" role="switch" aria-checked="false"></button>
+          </div>
+          <div class="set-row">
+            <div>
+              <span class="set-name" data-i18n="settings.splitArtists">Split collaborating artists (/ &amp; feat.)</span>
+              <p class="set-desc" data-i18n="settings.splitArtistsDesc">Treat collaborators as separate artists with dedicated pages</p>
+            </div>
+            <button class="switch" id="set-split-artists" type="button" role="switch" aria-checked="true"></button>
+          </div>
+          <button class="set-row set-nav-row" type="button" data-set-goto="playback-eq">
+            <div class="set-nav-meta">
+              <span class="set-name" data-i18n="audioLab.title">Equalizer</span>
+              <p class="set-desc" data-i18n="audioLab.subtitle">10-band Web Audio DSP equalizer &amp; presets</p>
+            </div>
+            <span class="set-nav-end">
+              <span class="set-nav-val" id="set-eq-preset-label">Flat</span>
+              <svg class="icon i-16 set-nav-chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
+            </span>
+          </button>
+        </section>
+
+        <section class="set-pane set-subpane" data-set-pane="playback-eq">
+          <div class="set-sub-head">
+            <button class="set-back-btn" type="button" data-set-back="playback">
+              <svg class="icon i-16 set-back-chev" aria-hidden="true"><use href="#i-chev-down"/></svg>
+              <span data-i18n="settings.playback">پخش</span>
+            </button>
+            <button class="switch" id="set-eq-enable" type="button" role="switch" aria-checked="true" aria-label="Enable equalizer"></button>
+          </div>
+          <div class="set-eq-wrap">
+            <div class="set-eq-top">
+              <div>
+                <h3 class="set-pane-title" data-i18n="audioLab.title">Equalizer</h3>
+                <p class="set-desc" data-i18n="audioLab.subtitle">10-band Web Audio DSP equalizer &amp; presets</p>
+              </div>
+              <button class="btn" id="set-eq-reset" type="button">Reset</button>
+            </div>
+            <div class="eq-presets" id="set-eq-presets"></div>
+            <div class="set-eq-sliders" id="set-eq-sliders"></div>
           </div>
         </section>
 
@@ -1169,6 +1269,31 @@
             <button class="switch" id="set-save-blobs" type="button" role="switch" aria-checked="true"></button>
           </div>
           <div class="set-row">
+            <div>
+              <span class="set-name" data-i18n="settings.artistPhotos">Fetch artist photos (WebP)</span>
+              <p class="set-desc" data-i18n="settings.artistPhotosDesc">Downloads &amp; compresses artist thumbnails to tiny WebP images cached locally</p>
+            </div>
+            <button class="switch" id="set-fetch-artist-photos" type="button" role="switch" aria-checked="false"></button>
+          </div>
+          <div class="set-row">
+            <div>
+              <span class="set-name" data-i18n="settings.lowData">Low-bandwidth mode</span>
+              <p class="set-desc" data-i18n="settings.lowDataDesc">Minimizes background network calls and skips already-checked tracks</p>
+            </div>
+            <button class="switch" id="set-low-data" type="button" role="switch" aria-checked="true"></button>
+          </div>
+          <div class="set-row">
+            <div>
+              <span class="set-name" data-i18n="settings.backupTitle">Backup &amp; Restore</span>
+              <p class="set-desc" data-i18n="settings.backupDesc">Export or import playlists, favorites, history, stats &amp; settings</p>
+            </div>
+            <div style="display:flex; gap:8px;">
+              <input type="file" id="backup-file-input" accept="application/json,.json" hidden>
+              <button class="btn" id="btn-export-backup" type="button" data-i18n="settings.exportBackup">Export</button>
+              <button class="btn" id="btn-import-backup" type="button" data-i18n="settings.importBackup">Import</button>
+            </div>
+          </div>
+          <div class="set-row">
             <span class="set-name" data-i18n="settings.clearCache">پاک‌سازی کامل کتابخانه</span>
             <button class="btn btn-danger" id="btn-clear-library" type="button">
               <svg class="icon" aria-hidden="true"><use href="#i-trash"/></svg>
@@ -1176,6 +1301,102 @@
             </button>
           </div>
         </section>
+
+        <section class="set-pane" data-set-pane="about">
+          <div class="about-card">
+            <img class="about-logo" src="./assets/logo-mark.svg" alt="ODINE">
+            <h3 class="set-pane-title" style="margin:0;">ODINE Music Player</h3>
+            <span class="about-ver t-num">v1.7.2</span>
+            <p class="about-desc" data-i18n="settings.aboutDesc">A fast, minimal, local-first PWA music player with synced lyrics, modular Web Audio DSP, and zero tracking. All audio files stay on your device.</p>
+            <div class="about-meta">
+              <span>Local-First PWA</span>
+              <span>·</span>
+              <span>Web Audio 10-Band EQ</span>
+              <span>·</span>
+              <span>LRCLIB &amp; NetEase</span>
+            </div>
+          </div>
+        </section>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Golden Ratio (8:13) Two-Column Batch Lyrics Modal -->
+<div class="modal" id="batch-lyrics-modal" role="dialog" aria-modal="true" aria-label="Batch Lyrics">
+  <div class="modal-sheet batch-sheet">
+    <header class="batch-head">
+      <div>
+        <h2 class="batch-title" data-i18n="batch.title">Batch Lyrics</h2>
+        <p class="batch-sub" data-i18n="batch.subtitle">Fetch missing lyrics online or embed synced lyrics into MP3 files</p>
+      </div>
+      <button class="icon-btn" type="button" data-action="close-batch-lyrics" aria-label="Close">
+        <svg class="icon" aria-hidden="true"><use href="#i-x"/></svg>
+      </button>
+    </header>
+    <div class="batch-grid">
+      <!-- Column 1 (8fr): Settings & Controls -->
+      <aside class="batch-col-controls">
+        <div class="batch-field">
+          <span class="batch-field-lbl" data-i18n="batch.operation">Operation</span>
+          <div class="seg" role="tablist">
+            <button class="seg-btn active" type="button" data-batch-mode="fetch" data-i18n="batch.modeFetch">Fetch</button>
+            <button class="seg-btn" type="button" data-batch-mode="embed" data-i18n="batch.modeEmbed">Embed</button>
+          </div>
+        </div>
+        <div class="batch-field" id="batch-source-field">
+          <span class="batch-field-lbl" data-i18n="batch.source">Source</span>
+          <span class="select-wrap" style="width:100%;">
+            <select class="select" id="batch-source-sel" style="width:100%;">
+              <option value="auto">Auto (LRCLIB + NetEase)</option>
+              <option value="lrclib">LRCLIB only</option>
+              <option value="netease">NetEase only</option>
+            </select>
+            <svg class="icon" aria-hidden="true"><use href="#i-chev-down"/></svg>
+          </span>
+        </div>
+        <div class="batch-toggle-row">
+          <span data-i18n="batch.skipInst">Skip instrumental</span>
+          <button class="switch" id="batch-skip-inst" type="button" role="switch" aria-checked="true"></button>
+        </div>
+        <div class="batch-toggle-row">
+          <span data-i18n="batch.lowData">Low-bandwidth delay</span>
+          <button class="switch" id="batch-low-data" type="button" role="switch" aria-checked="true"></button>
+        </div>
+        <div class="batch-actions">
+          <button class="btn" id="batch-btn-pause" type="button" hidden data-i18n="batch.pause">Pause</button>
+          <button class="btn btn-danger" id="batch-btn-stop" type="button" hidden data-i18n="batch.stop">Stop</button>
+          <button class="btn btn-primary" id="batch-btn-start" type="button" data-i18n="batch.start">Start</button>
+        </div>
+      </aside>
+
+      <!-- Column 2 (13fr): Welcome State, Progress & Live Log -->
+      <div class="batch-col-stage">
+        <div class="batch-welcome" id="batch-welcome">
+          <div class="batch-welcome-icon"><svg class="icon i-24" aria-hidden="true"><use href="#i-layers"/></svg></div>
+          <h3 data-i18n="batch.welcomeTitle">Ready to process your library</h3>
+          <p data-i18n="batch.welcomeDesc">Choose an operation on the side and click Start. Closing this window keeps the job running smoothly in the background.</p>
+          <span class="about-ver t-num" id="batch-eligible-badge">0</span>
+        </div>
+
+        <div id="batch-progress-area" class="batch-progress-area" hidden>
+          <div style="display:flex; flex-direction:column; gap:6px;">
+            <div style="display:flex; justify-content:space-between; font-size:12.5px; color:var(--dim);">
+              <span id="batch-status-text">Ready</span>
+              <span class="t-num" id="batch-percent-text">0%</span>
+            </div>
+            <div class="import-bar-track" style="height:6px;">
+              <div class="import-bar-fill" id="batch-progress-fill" style="width:0%"></div>
+            </div>
+          </div>
+          <div class="batch-kpis">
+            <div class="batch-kpi"><strong id="batch-kpi-ok">0</strong><span data-i18n="batch.ok">Updated</span></div>
+            <div class="batch-kpi"><strong id="batch-kpi-inst">0</strong><span data-i18n="batch.inst">Instrumental</span></div>
+            <div class="batch-kpi"><strong id="batch-kpi-skip">0</strong><span data-i18n="batch.skip">Skipped</span></div>
+            <div class="batch-kpi"><strong id="batch-kpi-fail">0</strong><span data-i18n="batch.fail">Failed</span></div>
+          </div>
+          <div class="batch-log" id="batch-log"></div>
+        </div>
       </div>
     </div>
   </div>

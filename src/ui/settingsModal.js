@@ -4,7 +4,9 @@ import { audioEngine } from '../audio/engine.js';
 import { db } from '../storage/db.js';
 import { showToast } from './toast.js';
 import { inspectLibraryHandles, requestLibraryWritePermission } from '../core/importer.js';
-import { WALLPAPERS, applyWallpaper, saveCustomWallpaper } from './wallpapers.js';
+import { WALLPAPERS, applyWallpaper, saveCustomWallpaper, hasCustomWallpaper } from './wallpapers.js';
+import { EQ_FREQUENCIES, EQ_PRESETS } from '../audio/dsp/eqNode.js';
+import { setArtistPhotosBulk } from '../core/artistPhotos.js';
 
 /**
  * ODINE — Horizontal Tabbed Settings Modal
@@ -280,17 +282,229 @@ export function initSettingsModal() {
     close();
   });
 
-  // ── Lector-Engine Wallpaper Picker ──
+  // ── Visualizer & Empty Cover Preview Cards ──
+  const coverGrid = document.getElementById('set-empty-cover-grid');
+  const vizGrid = document.getElementById('set-viz-grid');
+  const splitArtistsSw = document.getElementById('set-split-artists');
+  const syncPreviewCards = () => {
+    const s = store.get('settings');
+    coverGrid?.querySelectorAll('[data-cover-style]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.coverStyle === (s.emptyCoverStyle || 'aurora'));
+    });
+    vizGrid?.querySelectorAll('[data-viz-style]').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.vizStyle === (s.visualizerStyle || 'halo'));
+    });
+    if (splitArtistsSw) splitArtistsSw.setAttribute('aria-checked', String(s.splitArtists !== false));
+  };
+  coverGrid?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-cover-style]');
+    if (!btn) return;
+    store.updateSettings({ emptyCoverStyle: btn.dataset.coverStyle });
+    root.dataset.emptyCover = btn.dataset.coverStyle;
+    syncPreviewCards();
+  });
+  vizGrid?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-viz-style]');
+    if (!btn) return;
+    store.updateSettings({ visualizerStyle: btn.dataset.vizStyle });
+    syncPreviewCards();
+  });
+  splitArtistsSw?.addEventListener('click', () => {
+    const next = !(store.get('settings').splitArtists !== false);
+    store.updateSettings({ splitArtists: next });
+    splitArtistsSw.setAttribute('aria-checked', String(next));
+  });
+
+  // ── Quick Topbar Dark/Light Theme Toggle (supports Minimal Dark <-> Minimal Light, hidden in Cosmic) ──
+  document.querySelectorAll('[data-action="toggle-theme"]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const cur = root.dataset.theme;
+      if (cur === 'cosmic') return;
+      let next = 'light';
+      if (cur === 'minimal-light' || cur === 'minimal') next = 'minimal-dark';
+      else if (cur === 'minimal-dark') next = 'minimal-light';
+      else if (cur === 'light') next = 'dark';
+      else next = 'light';
+      store.updateSettings({ theme: next });
+      applyTheme(next);
+      if (themeSel) themeSel.value = next;
+    });
+  });
+
+  // ── Artist Photos (WebP), Low-Bandwidth Mode & Backup/Restore ──
+  const artistPhotosSw = document.getElementById('set-fetch-artist-photos');
+  const lowDataSw = document.getElementById('set-low-data');
+  const syncNetworkToggles = () => {
+    const s = store.get('settings');
+    if (artistPhotosSw) artistPhotosSw.setAttribute('aria-checked', String(Boolean(s.fetchArtistPhotos)));
+    if (lowDataSw) lowDataSw.setAttribute('aria-checked', String(s.lowDataMode !== false));
+  };
+  artistPhotosSw?.addEventListener('click', () => {
+    const next = !store.get('settings').fetchArtistPhotos;
+    store.updateSettings({ fetchArtistPhotos: next });
+    artistPhotosSw.setAttribute('aria-checked', String(next));
+  });
+  lowDataSw?.addEventListener('click', () => {
+    const next = !(store.get('settings').lowDataMode !== false);
+    store.updateSettings({ lowDataMode: next });
+    lowDataSw.setAttribute('aria-checked', String(next));
+  });
+  syncNetworkToggles();
+
+  const exportBtn = document.getElementById('btn-export-backup');
+  const importBtn = document.getElementById('btn-import-backup');
+  const backupInput = document.getElementById('backup-file-input');
+
+  exportBtn?.addEventListener('click', () => {
+    const payload = {
+      app: 'odine-music-player',
+      version: 1,
+      exportedAt: new Date().toISOString(),
+      settings: store.get('settings'),
+      favorites: Array.from(store.get('favorites') || []),
+      playlists: store.get('playlists') || [],
+      recentIds: store.get('recentIds') || [],
+      playCounts: store.get('playCounts') || {},
+      playHistory: store.get('playHistory') || [],
+      artistPhotos: store.get('artistPhotos') || {}
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `odine-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    showToast(store.get('settings').lang === 'fa' ? 'فایل بکاپ دانلود شد' : 'Backup exported');
+  });
+
+  importBtn?.addEventListener('click', () => backupInput?.click());
+  backupInput?.addEventListener('change', async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const data = JSON.parse(await file.text());
+      if (!data || data.app !== 'odine-music-player') {
+        showToast(store.get('settings').lang === 'fa' ? 'فایل بکاپ نامعتبر است' : 'Invalid backup file');
+        return;
+      }
+      if (data.settings && typeof data.settings === 'object') {
+        store.updateSettings(data.settings);
+      }
+      if (Array.isArray(data.favorites)) {
+        const favs = new Set(data.favorites);
+        store.set('favorites', favs);
+        await db.setMeta('favorites', Array.from(favs));
+      }
+      if (Array.isArray(data.playlists)) {
+        store.set('playlists', data.playlists);
+        for (const pl of data.playlists) await db.savePlaylist(pl);
+      }
+      if (Array.isArray(data.recentIds)) {
+        store.set('recentIds', data.recentIds);
+        await db.setMeta('recentIds', data.recentIds);
+      }
+      if (data.playCounts && typeof data.playCounts === 'object') {
+        store.set('playCounts', data.playCounts);
+        await db.setMeta('playCounts', data.playCounts);
+      }
+      if (Array.isArray(data.playHistory)) {
+        store.set('playHistory', data.playHistory);
+        await db.setMeta('playHistory', data.playHistory);
+      }
+      if (data.artistPhotos && typeof data.artistPhotos === 'object') {
+        await setArtistPhotosBulk(data.artistPhotos);
+      }
+      applyAll();
+      syncPreviewCards();
+      syncNetworkToggles();
+      showToast(store.get('settings').lang === 'fa' ? 'داده‌ها با موفقیت بازیابی شد' : 'Backup restored');
+    } catch {
+      showToast(store.get('settings').lang === 'fa' ? 'خطا در خواندن فایل بکاپ' : 'Failed to read backup file');
+    }
+  });
+
+  // ── Embedded Level-2 Equalizer in Settings → Playback ──
+  const eqEnableSw = document.getElementById('set-eq-enable');
+  const eqPresetsEl = document.getElementById('set-eq-presets');
+  const eqSlidersEl = document.getElementById('set-eq-sliders');
+  const eqResetBtn = document.getElementById('set-eq-reset');
+  const eqPresetLbl = document.getElementById('set-eq-preset-label');
+  const renderSettingsEq = () => {
+    const s = store.get('settings');
+    const gains = Array.isArray(s.eqGains) && s.eqGains.length === EQ_FREQUENCIES.length ? s.eqGains : EQ_FREQUENCIES.map(() => 0);
+    if (eqEnableSw) eqEnableSw.setAttribute('aria-checked', String(s.eqEnabled !== false));
+    if (eqPresetLbl) eqPresetLbl.textContent = s.eqPreset ? (s.eqPreset.charAt(0).toUpperCase() + s.eqPreset.slice(1)) : 'Custom';
+    if (eqPresetsEl) {
+      eqPresetsEl.innerHTML = Object.keys(EQ_PRESETS).map((key) => `
+        <button class="eq-chip ${s.eqPreset === key ? 'active' : ''}" type="button" data-eq-preset="${key}">${key.charAt(0).toUpperCase() + key.slice(1)}</button>
+      `).join('');
+    }
+    if (eqSlidersEl) {
+      eqSlidersEl.innerHTML = EQ_FREQUENCIES.map((freq, idx) => {
+        const g = Number(gains[idx] || 0);
+        const fLbl = freq >= 1000 ? `${freq / 1000}k` : `${freq}`;
+        return `
+          <div class="set-eq-band">
+            <span class="set-eq-val">${g > 0 ? `+${g}` : g}</span>
+            <input type="range" min="-12" max="12" step="1" value="${g}" data-eq-band="${idx}" aria-label="${fLbl} Hz">
+            <span class="set-eq-freq">${fLbl}</span>
+          </div>
+        `;
+      }).join('');
+    }
+  };
+  eqEnableSw?.addEventListener('click', () => {
+    const next = !(store.get('settings').eqEnabled !== false);
+    store.updateSettings({ eqEnabled: next });
+    audioEngine.setEqEnabled?.(next);
+    renderSettingsEq();
+  });
+  eqPresetsEl?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-eq-preset]');
+    if (!btn) return;
+    const key = btn.dataset.eqPreset;
+    const gains = [...(EQ_PRESETS[key] || EQ_FREQUENCIES.map(() => 0))];
+    store.updateSettings({ eqPreset: key, eqGains: gains });
+    gains.forEach((g, i) => audioEngine.setEqBand?.(i, g));
+    renderSettingsEq();
+  });
+  eqSlidersEl?.addEventListener('input', (e) => {
+    const inp = e.target.closest('[data-eq-band]');
+    if (!inp) return;
+    const idx = Number(inp.dataset.eqBand);
+    const val = Number(inp.value) || 0;
+    const gains = [...(store.get('settings').eqGains || EQ_FREQUENCIES.map(() => 0))];
+    gains[idx] = val;
+    store.updateSettings({ eqPreset: 'custom', eqGains: gains });
+    audioEngine.setEqBand?.(idx, val);
+    const lbl = inp.parentElement?.querySelector('.set-eq-val');
+    if (lbl) lbl.textContent = val > 0 ? `+${val}` : String(val);
+    if (eqPresetLbl) eqPresetLbl.textContent = 'Custom';
+  });
+  eqResetBtn?.addEventListener('click', () => {
+    const gains = EQ_FREQUENCIES.map(() => 0);
+    store.updateSettings({ eqPreset: 'flat', eqGains: gains });
+    gains.forEach((g, i) => audioEngine.setEqBand?.(i, g));
+    renderSettingsEq();
+  });
+  renderSettingsEq();
+  syncPreviewCards();
+
+  // ── Wallpaper Picker (Custom card hidden until user uploads an image) ──
   const wallGrid = document.getElementById('set-wall-grid');
   const wallUpload = document.getElementById('set-wall-upload');
   const wallCurrent = document.getElementById('set-wall-current');
-  const renderWallGrid = () => {
+  const renderWallGrid = async () => {
     if (!wallGrid) return;
     const active = store.get('settings').wallpaper || 'none';
     const isFa = store.get('settings').lang === 'fa';
-    const activeItem = WALLPAPERS.find((w) => w.id === active);
+    const hasCustom = await hasCustomWallpaper();
+    const list = WALLPAPERS.filter((w) => w.id !== 'custom' || hasCustom);
+    const activeItem = list.find((w) => w.id === active) || WALLPAPERS[0];
     if (wallCurrent) wallCurrent.textContent = activeItem ? (isFa ? activeItem.labelFa : activeItem.labelEn) : '';
-    wallGrid.innerHTML = WALLPAPERS.map((w) => {
+    wallGrid.innerHTML = list.map((w) => {
       const sel = active === w.id;
       const lbl = isFa ? w.labelFa : w.labelEn;
       return `
