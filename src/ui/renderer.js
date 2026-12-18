@@ -4,6 +4,7 @@ import { t, num } from '../i18n/index.js';
 import { escapeHtml, formatTime, getInitials, normalizeText, splitArtistsList } from '../core/utils.js';
 import { icon, renderArt } from './icons.js';
 import { getCachedArtistPhoto, fetchAndCacheArtistPhoto } from '../core/artistPhotos.js';
+import { songsToWeights, prepareItems, squarify, formatPlays } from '../core/treemapLayout.js';
 
 /**
  * ODINE — High-Performance View Renderer
@@ -609,7 +610,7 @@ function renderTrackRow(track, idx, currentId, favorites, useFa) {
 
   return `
     <div class="t-row ${isCurrent ? 'current' : ''}" role="row" data-track-id="${escapeHtml(track.id)}">
-      <span class="${isCurrent ? 't-eq' : 't-num'}" role="cell">
+      <span class="${isCurrent ? 't-eq' : 't-num'} t-idx" data-idx="${idx + 1}" role="cell">
         ${isCurrent ? icon('i-eq', 'i-14') : num(idx + 1)}
       </span>
       <span role="cell">${renderArt(track, 't-art')}</span>
@@ -865,91 +866,58 @@ function renderActiveViewOnly(viewName = store.get('view') || 'home') {
       } else {
         const curId = store.get('currentTrackId');
         const counts = store.get('playCounts') || {};
-        const sorted = [...filtered]
-          .map((tr) => ({ tr, plays: Number(counts[tr.id]) || 0 }))
-          .sort((a, b) => b.plays - a.plays)
-          .slice(0, 84);
+        const completedCounts = store.get('completedCounts') || {};
+        const listensMap = store.get('listensByTrack') || {};
+        const round2 = (n) => Math.round(n * 100) / 100;
 
-        const weighted = sorted.map((n) => ({ ...n, weight: Math.max(1, n.plays + 1) }));
-        const totalW = weighted.reduce((s, n) => s + n.weight, 0);
-        const W = 1000;
-        const H = 500;
-        const rects = [];
+        // Adapter connecting Odine's track & play-count data to the reference songsToWeights pipeline
+        const adapted = filtered.map((tr) => ({
+          id: tr.id,
+          title: tr.title,
+          artist: tr.artist,
+          cover: tr.cover || null,
+          ph: tr.ph,
+          plays: Number(counts[tr.id]) || 0,
+          completed: completedCounts[tr.id] != null ? Number(completedCounts[tr.id]) : undefined,
+          listens: Array.isArray(listensMap[tr.id]) ? listensMap[tr.id] : undefined
+        }));
 
-        // True squarified treemap layout (zero whitespace, square-proportioned tiles)
-        const worstRatio = (row, sideLen) => {
-          if (!row.length || sideLen <= 0) return Infinity;
-          let sum = 0;
-          let minA = Infinity;
-          let maxA = 0;
-          for (const r of row) {
-            sum += r.area;
-            if (r.area < minA) minA = r.area;
-            if (r.area > maxA) maxA = r.area;
-          }
-          const s2 = sideLen * sideLen;
-          const sum2 = sum * sum;
-          return Math.max((s2 * maxA) / sum2, sum2 / (s2 * minA));
-        };
+        const raw = songsToWeights(adapted, { transform: 'log', fullThreshold: 0.9, halfCredit: 0.5 });
+        const capped = prepareItems(raw, { quantum: 'auto', minWeight: 1 }).slice(0, 120);
+        const W = Math.max(240, Math.round(host.clientWidth || 1000));
+        const totalW = capped.reduce((s, it) => s + it.weight, 0);
+        const targetUnit = 92;
+        const H = Math.max(Math.round(window.innerHeight - 190), Math.round((totalW * targetUnit * targetUnit) / W));
 
-        const layoutRow = (row, x, y, w, h) => {
-          const sum = row.reduce((s, r) => s + r.area, 0);
-          if (w >= h) {
-            const colW = h > 0 ? sum / h : 0;
-            let cy = y;
-            for (const r of row) {
-              const rh = colW > 0 ? r.area / colW : 0;
-              rects.push({ item: r.item, x, y: cy, w: colW, h: rh });
-              cy += rh;
-            }
-            return { x: x + colW, y, w: Math.max(0, w - colW), h };
-          } else {
-            const rowH = w > 0 ? sum / w : 0;
-            let cx = x;
-            for (const r of row) {
-              const rw = rowH > 0 ? r.area / rowH : 0;
-              rects.push({ item: r.item, x: cx, y, w: rw, h: rowH });
-              cx += rw;
-            }
-            return { x, y: y + rowH, w, h: Math.max(0, h - rowH) };
-          }
-        };
+        if (!capped.length) {
+          host.innerHTML = `<div class="tm-empty">${escapeHtml(t('empty.title') || 'آهنگی با پخش معتبر نیست')}</div>`;
+        } else {
+          const { rects } = squarify(capped, W, H, 1);
+          const gap = 8;
+          host.innerHTML = `<div class="songs-treemap" style="height:${H}px">${rects.map((r) => {
+            const it = r.item;
+            const inset = Math.max(0, Math.min(gap / 2, (r.w - 1) / 2, (r.h - 1) / 2));
+            const cw = Math.max(1, r.w - inset * 2);
+            const ch = Math.max(1, r.h - inset * 2);
+            const px = r.x + inset;
+            const py = r.y + inset;
+            const isCur = it.id === curId;
+            const pctL = (px / W) * 100;
+            const pctT = (py / H) * 100;
+            const pctW = (cw / W) * 100;
+            const pctH = (ch / H) * 100;
+            const showTitle = cw > 74 && ch > 56;
+            const tip = `${it.title || ''} — ${it.artist || ''}`;
 
-        const nodes = weighted.map((item) => ({ item, area: (item.weight / totalW) * (W * H) }));
-        let box = { x: 0, y: 0, w: W, h: H };
-        let row = [];
-        for (let i = 0; i < nodes.length; i++) {
-          const node = nodes[i];
-          const shortSide = Math.min(box.w, box.h);
-          const nextRow = row.concat(node);
-          if (!row.length || worstRatio(nextRow, shortSide) <= worstRatio(row, shortSide)) {
-            row = nextRow;
-          } else {
-            box = layoutRow(row, box.x, box.y, box.w, box.h);
-            row = [node];
-          }
+            return `
+              <article class="tm-tile ${isCur ? 'current' : ''}" data-track-id="${escapeHtml(it.id)}" style="left:${pctL.toFixed(3)}%;top:${pctT.toFixed(3)}%;width:${pctW.toFixed(3)}%;height:${pctH.toFixed(3)}%;" title="${escapeHtml(tip)}">
+                ${renderArt({ ph: it.ph, cover: it.cover })}
+                <div class="tm-scrim" aria-hidden="true"></div>
+                ${showTitle ? `<div class="tm-meta"><p class="tm-title ell">${escapeHtml(it.title || '')}</p></div>` : ''}
+              </article>
+            `;
+          }).join('')}</div>`;
         }
-        if (row.length) layoutRow(row, box.x, box.y, box.w, box.h);
-
-        host.innerHTML = `<div class="songs-treemap">${rects.map(({ item, x, y, w, h }) => {
-          const isCur = item.tr.id === curId;
-          const pctL = (x / W) * 100;
-          const pctT = (y / H) * 100;
-          const pctW = (w / W) * 100;
-          const pctH = (h / H) * 100;
-          const sizeCls = w < 72 || h < 50 ? 'is-tiny' : (w < 120 || h < 82 ? 'is-small' : (w >= 170 && h >= 120 ? 'is-large' : ''));
-          const playsLbl = item.plays > 0 ? ` · ${num(item.plays)}` : '';
-          return `
-            <article class="tm-tile ${sizeCls} ${isCur ? 'current' : ''}" data-track-id="${escapeHtml(item.tr.id)}" style="left:${pctL.toFixed(3)}%;top:${pctT.toFixed(3)}%;width:${pctW.toFixed(3)}%;height:${pctH.toFixed(3)}%;" title="${escapeHtml(item.tr.title)} — ${escapeHtml(item.tr.artist || '')}${playsLbl}">
-              ${renderArt(item.tr)}
-              <div class="tm-scrim" aria-hidden="true"></div>
-              <div class="tm-meta">
-                <p class="tm-title ell">${escapeHtml(item.tr.title)}</p>
-                <p class="tm-sub ell">${escapeHtml(item.tr.artist || '')}${playsLbl}</p>
-              </div>
-            </article>
-          `;
-        }).join('')}</div>`;
       }
     } else {
       renderChunkedTable(host, 'songs', filtered, t('views.songs'));
@@ -1086,26 +1054,27 @@ export function renderViews(forceAll = false) {
  * Instant DOM patch (< 0.2ms) when switching the playing track — ZERO rebuild!
  */
 function patchCurrentTrackHighlight(trackId) {
-  document.querySelectorAll('.t-row.current, .pop-card.current').forEach((el) => {
+  document.querySelectorAll('.t-row.current, .pop-card.current, .tm-tile.current').forEach((el) => {
     if (el.dataset.trackId !== trackId) {
       el.classList.remove('current');
       if (el.classList.contains('t-row')) {
-        const badge = el.querySelector('.t-eq');
+        const badge = el.querySelector('.t-idx');
         if (badge) {
-          badge.className = 't-num';
-          badge.textContent = '•';
+          badge.className = 't-num t-idx';
+          const origIdx = Number(badge.dataset.idx);
+          badge.textContent = origIdx > 0 ? num(origIdx) : '';
         }
       }
     }
   });
   if (!trackId) return;
   document.querySelectorAll(`[data-track-id="${CSS.escape(trackId)}"]`).forEach((el) => {
-    if (el.classList.contains('t-row') || el.classList.contains('pop-card')) {
+    if (el.classList.contains('t-row') || el.classList.contains('pop-card') || el.classList.contains('tm-tile')) {
       el.classList.add('current');
       if (el.classList.contains('t-row')) {
-        const col = el.querySelector('.t-num');
+        const col = el.querySelector('.t-idx');
         if (col) {
-          col.className = 't-eq';
+          col.className = 't-eq t-idx';
           col.innerHTML = icon('i-eq', 'i-14');
         }
       }

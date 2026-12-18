@@ -288,7 +288,7 @@ export const en = {
       aurora: 'Minimal Aura',
       vinyl: 'Matte Vinyl',
       wave: 'Acoustic Wave',
-      monogram: 'Typographic Monogram'
+      od: 'OD Emblem'
     },
     reduceMotion: 'Reduce motion',
     wallpaperTitle: 'Background wallpaper',

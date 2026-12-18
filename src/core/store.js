@@ -63,7 +63,7 @@ const initialState = {
     lowDataMode: true,
     autoSaveBlobs: false,
     lyricTranslateLang: 'fa',
-    emptyCoverStyle: 'aurora',   // aurora | vinyl | wave | monogram
+    emptyCoverStyle: 'aurora',   // aurora | vinyl | wave | od
     visualizerStyle: 'halo',     // halo | bars | rings | wave
     splitArtists: true,          // split / & feat. into individual artist pages
     wallpaper: 'none',

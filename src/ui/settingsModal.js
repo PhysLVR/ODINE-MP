@@ -288,8 +288,9 @@ export function initSettingsModal() {
   const splitArtistsSw = document.getElementById('set-split-artists');
   const syncPreviewCards = () => {
     const s = store.get('settings');
+    const coverStyle = (s.emptyCoverStyle === 'monogram' ? 'od' : (s.emptyCoverStyle || 'aurora'));
     coverGrid?.querySelectorAll('[data-cover-style]').forEach((btn) => {
-      btn.classList.toggle('active', btn.dataset.coverStyle === (s.emptyCoverStyle || 'aurora'));
+      btn.classList.toggle('active', btn.dataset.coverStyle === coverStyle);
     });
     vizGrid?.querySelectorAll('[data-viz-style]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.vizStyle === (s.visualizerStyle || 'halo'));

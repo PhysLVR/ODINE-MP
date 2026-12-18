@@ -391,9 +391,9 @@ html[lang="fa"] .np-label { letter-spacing: 0; }
 }
 .np-cover-stroke {
   position: absolute;
-  inset: -28px;
-  width: calc(100% + 56px);
-  height: calc(100% + 56px);
+  inset: -64px;
+  width: calc(100% + 128px);
+  height: calc(100% + 128px);
   pointer-events: none;
   z-index: 0;
   transform: translate3d(0, 0, 0);
@@ -406,6 +406,7 @@ html[lang="fa"] .np-label { letter-spacing: 0; }
   width: 100%;
   height: 100%;
   border-radius: var(--r-xl);
+  border: 1px solid rgba(255, 255, 255, 0.14);
   box-shadow: var(--elev-3);
   overflow: hidden;
   transform: translate3d(0, 0, 0) scale(1);
@@ -589,20 +590,47 @@ html[lang="fa"] .np-label { letter-spacing: 0; }
   font-weight: 700;
   letter-spacing: -0.01em;
   line-height: 1.25;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
   overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.np-meta .np-title.is-overflowing {
+  text-overflow: clip;
+  mask-image: linear-gradient(to right, #000 calc(100% - 26px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 26px), transparent 100%);
+}
+html[dir="rtl"] .np-meta .np-title.is-overflowing {
+  mask-image: linear-gradient(to left, #000 calc(100% - 26px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 26px), transparent 100%);
+}
+.np-meta .np-title.is-overflowing > .mq-inner {
+  animation: odine-np-mq var(--mq-dur, 9s) ease-in-out infinite;
+}
+@keyframes odine-np-mq {
+  0%, 26% { transform: translateX(0); }
+  58%, 74% { transform: translateX(var(--mq-dist, -60px)); }
+  92%, 100% { transform: translateX(0); }
 }
 .np-meta .np-sub {
   margin-top: 6px;
   font-size: var(--fs-14);
   line-height: 1.45;
   color: var(--dim);
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
   overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.np-meta .np-sub.is-overflowing {
+  text-overflow: clip;
+  mask-image: linear-gradient(to right, #000 calc(100% - 26px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 26px), transparent 100%);
+}
+html[dir="rtl"] .np-meta .np-sub.is-overflowing {
+  mask-image: linear-gradient(to left, #000 calc(100% - 26px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 26px), transparent 100%);
+}
+.np-meta .np-sub.is-overflowing > .mq-inner {
+  animation: odine-np-mq var(--mq-dur, 10s) ease-in-out infinite;
 }
 
 /* ── iOS-Smooth Zero-Reflow Cover Deck (60fps GPU-only) ── */

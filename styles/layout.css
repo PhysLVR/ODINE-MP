@@ -517,12 +517,16 @@ html[dir="rtl"] .right-panel {
   align-items: center;
   gap: 8px;
   min-width: 0;
+  overflow: hidden;
 }
 .pb-now-trigger {
   display: flex;
   align-items: center;
   gap: 12px;
   min-width: 0;
+  max-width: 100%;
+  flex: 0 1 auto;
+  overflow: hidden;
   padding: 4px 10px 4px 4px;
   margin-inline-start: -4px;
   border-radius: var(--r-lg, 12px);
@@ -573,6 +577,15 @@ html[dir="rtl"] .pb-now-trigger { padding: 4px 4px 4px 10px; }
   flex-direction: column;
   gap: 2px;
   min-width: 0;
+  flex: 1;
+  overflow: hidden;
+}
+.pb-title,
+.pb-artist {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
 }
 .pb-title {
   font-size: var(--fs-14);
@@ -581,6 +594,30 @@ html[dir="rtl"] .pb-now-trigger { padding: 4px 4px 4px 10px; }
 .pb-artist {
   font-size: var(--fs-12);
   color: var(--dim);
+}
+.pb-title.is-overflowing,
+.pb-artist.is-overflowing,
+.t-title.is-overflowing,
+.t-album.is-overflowing {
+  text-overflow: clip;
+  mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 18px), transparent 100%);
+}
+html[dir="rtl"] :is(.pb-title, .pb-artist, .t-title, .t-album).is-overflowing {
+  mask-image: linear-gradient(to left, #000 calc(100% - 18px), transparent 100%);
+  -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 18px), transparent 100%);
+}
+.pb-now-trigger:hover :is(.pb-title, .pb-artist).is-overflowing > .mq-inner,
+.t-row:hover :is(.t-title, .t-album).is-overflowing > .mq-inner {
+  animation: odine-hover-mq var(--mq-dur, 5s) linear infinite alternate;
+}
+.mq-inner {
+  display: inline-block;
+  will-change: transform;
+}
+@keyframes odine-hover-mq {
+  0%, 16% { transform: translateX(0); }
+  84%, 100% { transform: translateX(var(--mq-dist, -40px)); }
 }
 
 .pb-center {

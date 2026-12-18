@@ -90,7 +90,7 @@ export function initPlayerBar(handlers) {
     if (style === 'wave') {
       return `<div class="np-empty-emblem" aria-hidden="true"><div class="np-empty-wave"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div></div>`;
     }
-    if (style === 'monogram') {
+    if (style === 'od' || style === 'monogram') {
       const fmt = (track?.format || 'AUDIO').toUpperCase();
       return `<div class="np-empty-emblem" aria-hidden="true"><div class="np-empty-od">
         <svg viewBox="0 0 180 180" fill="none" aria-hidden="true">
@@ -250,7 +250,7 @@ export function initPlayerBar(handlers) {
 
     const coverEl = document.getElementById('np-cover');
     const coverWrap = coverEl?.parentElement;
-    const metaEl = npEl.querySelector('.np-meta');
+    const metaEl = npEl.querySelector('.np-meta-text') || npEl.querySelector('.np-meta');
     const stageEl = npEl.querySelector('.np-stage');
     const lyricsHidden = npEl.classList.contains('lyrics-hidden');
 
@@ -538,9 +538,67 @@ export function initPlayerBar(handlers) {
     });
   }
 
+  // Lightweight RTL-aware hybrid marquee (hover-only for lists/player bar, periodic for Now Playing)
+  const syncMarqueeEl = (el, isPeriodic = false) => {
+    if (!el) return;
+    const prevInner = el.querySelector('.mq-inner');
+    el.classList.remove('is-overflowing');
+    el.style.removeProperty('--mq-dist');
+    el.style.removeProperty('--mq-dur');
+    if (prevInner) {
+      while (prevInner.firstChild) el.insertBefore(prevInner.firstChild, prevInner);
+      prevInner.remove();
+    }
+    if (!el.textContent?.trim()) return;
+    const overflow = el.scrollWidth - el.clientWidth;
+    if (overflow <= 2) return;
+    const isRtl = document.documentElement.dir === 'rtl';
+    const dist = Math.round(overflow + 14);
+    const span = document.createElement('span');
+    span.className = 'mq-inner';
+    while (el.firstChild) span.appendChild(el.firstChild);
+    el.appendChild(span);
+    el.style.setProperty('--mq-dist', `${isRtl ? dist : -dist}px`);
+    el.style.setProperty('--mq-dur', `${Math.max(isPeriodic ? 7.5 : 3.8, Math.min(isPeriodic ? 15 : 10, dist / (isPeriodic ? 22 : 34))).toFixed(2)}s`);
+    el.classList.add('is-overflowing');
+  };
+
+  const syncAllActiveMarquees = () => {
+    requestAnimationFrame(() => {
+      syncMarqueeEl(pbTitle, false);
+      syncMarqueeEl(pbArtist, false);
+      syncMarqueeEl(document.getElementById('np-title'), true);
+      syncMarqueeEl(document.getElementById('np-sub'), true);
+    });
+  };
+
+  // Delegated zero-overhead measurement on hover (rows, player bar)
+  document.addEventListener('pointerenter', (e) => {
+    const row = e.target.closest?.('.t-row');
+    if (row) {
+      row.querySelectorAll('.t-title, .t-album').forEach((el) => syncMarqueeEl(el, false));
+      return;
+    }
+    const trigger = e.target.closest?.('.pb-now-trigger');
+    if (trigger) {
+      syncMarqueeEl(pbTitle, false);
+      syncMarqueeEl(pbArtist, false);
+    }
+  }, true);
+
+  window.addEventListener('resize', () => {
+    syncAllActiveMarquees();
+  }, { passive: true });
+
   // Event subscriptions
   bus.on('state:isPlaying', updatePlayBtns);
-  bus.on('state:currentTrackId', updateTrackMeta);
+  bus.on('state:currentTrackId', () => { updateTrackMeta(); syncAllActiveMarquees(); });
+  bus.on('nowplaying:open', () => {
+    setTimeout(() => {
+      syncMarqueeEl(document.getElementById('np-title'), true);
+      syncMarqueeEl(document.getElementById('np-sub'), true);
+    }, 80);
+  });
   bus.on('state:favorites', updateTrackMeta);
   bus.on('settings:changed', () => {
     const tr = store.getCurrentTrack();
@@ -573,7 +631,9 @@ export function initPlayerBar(handlers) {
     updateTrackMeta();
     updatePlayBtns(store.get('isPlaying'));
     updateProgress(store.get('currentTime'), store.get('duration'));
+    syncAllActiveMarquees();
   });
 
   updateTrackMeta();
+  syncAllActiveMarquees();
 }

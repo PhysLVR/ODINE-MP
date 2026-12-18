@@ -288,7 +288,7 @@ export const fa = {
       aurora: 'هاله مینیمال',
       vinyl: 'صفحه وینیل',
       wave: 'امواج صوتی',
-      monogram: 'تایپوگرافی (حرف اول)'
+      od: 'نشان OD'
     },
     reduceMotion: 'کاهش انیمیشن‌ها',
     wallpaperTitle: 'والپیپر پس‌زمینه',
