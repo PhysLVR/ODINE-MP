@@ -25,6 +25,35 @@
     />
     <title>ODINE — Music Player</title>
 
+    <!-- Link preview (Open Graph & Twitter Card) -->
+    <link rel="canonical" href="https://physlvr.github.io/ODINE-MP/" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="ODINE" />
+    <meta property="og:url" content="https://physlvr.github.io/ODINE-MP/" />
+    <meta property="og:title" content="ODINE — Music Player" />
+    <meta
+      property="og:description"
+      content="Local music player with synced lyrics. Works offline."
+    />
+    <meta
+      property="og:image"
+      content="https://physlvr.github.io/ODINE-MP/assets/preview/og-image.png"
+    />
+    <meta property="og:image:type" content="image/png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="ODINE — Music Player" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="ODINE — Music Player" />
+    <meta
+      name="twitter:description"
+      content="Local music player with synced lyrics. Works offline."
+    />
+    <meta
+      name="twitter:image"
+      content="https://physlvr.github.io/ODINE-MP/assets/preview/og-image.png"
+    />
+
     <!-- Instant pre-paint locale, theme & boot skeleton (prevents raw Persian/English flash) -->
     <script>
       (function () {
@@ -3042,10 +3071,14 @@
               </div>
               <div class="set-row">
                 <div>
-                  <span class="set-name"
+                  <span class="set-name" data-i18n="settings.analyzerTitle"
                     >تحلیل تدریجی صدا (BPM &amp; انرژی)</span
                   >
-                  <p class="set-desc" id="set-analyzer-status">
+                  <p
+                    class="set-desc"
+                    id="set-analyzer-status"
+                    data-i18n="settings.analyzerReady"
+                  >
                     آماده برای تحلیل پس‌زمینه
                   </p>
                 </div>

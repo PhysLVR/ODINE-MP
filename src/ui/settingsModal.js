@@ -417,8 +417,10 @@ export function initSettingsModal() {
     if (!analyzerStatus) return;
     const total = (store.get('tracks') || []).length;
     const st = audioEngine.getAnalyzerStats ? audioEngine.getAnalyzerStats() : { analyzed: 0, queued: 0, running: false };
-    const statusTxt = st.running ? `در حال تحلیل (${st.analyzed}/${total})` : `${st.analyzed} از ${total} آهنگ تحلیل شده`;
-    analyzerStatus.textContent = st.queued > 0 ? `${statusTxt} • ${st.queued} در صف` : statusTxt;
+    const statusTxt = st.running
+      ? t('settings.analyzerRunning', { done: st.analyzed, total })
+      : t('settings.analyzerDone', { done: st.analyzed, total });
+    analyzerStatus.textContent = st.queued > 0 ? statusTxt + t('settings.analyzerQueued', { queued: st.queued }) : statusTxt;
   };
 
   const syncPreviewCards = () => {
@@ -437,14 +439,14 @@ export function initSettingsModal() {
     if (splitArtistsSw) splitArtistsSw.setAttribute('aria-checked', String(s.splitArtists !== false));
     const cf = Math.max(0, Math.min(12, Number(s.crossfade) || 0));
     if (crossfadeSlider) crossfadeSlider.value = String(cf);
-    if (crossfadeVal) crossfadeVal.textContent = cf === 0 ? 'Off' : `${cf}s`;
+    if (crossfadeVal) crossfadeVal.textContent = cf === 0 ? t('settings.off') : `${cf}s`;
     if (progAnalyzeSw) progAnalyzeSw.setAttribute('aria-checked', String(s.progressiveAnalyze !== false));
     updateAnalyzerStatus();
   };
   bus.on('analyzer:updated', updateAnalyzerStatus);
   crossfadeSlider?.addEventListener('input', () => {
     const cf = Math.max(0, Math.min(12, Number(crossfadeSlider.value) || 0));
-    if (crossfadeVal) crossfadeVal.textContent = cf === 0 ? 'Off' : `${cf}s`;
+    if (crossfadeVal) crossfadeVal.textContent = cf === 0 ? t('settings.off') : `${cf}s`;
     store.updateSettings({ crossfade: cf }, { silent: true });
   });
   progAnalyzeSw?.addEventListener('click', () => {
@@ -706,6 +708,10 @@ export function initSettingsModal() {
   });
   renderSettingsEq();
   syncPreviewCards();
+  bus.on('i18n:changed', () => {
+    updateAnalyzerStatus();
+    syncPreviewCards();
+  });
 
   // ── Wallpaper Picker (Custom card hidden until user uploads an image) ──
   const wallGrid = document.getElementById('set-wall-grid');
