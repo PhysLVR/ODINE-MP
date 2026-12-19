@@ -1,95 +1,110 @@
-const CACHE_NAME = 'odine-shell-v1.1';
-const IS_LOCAL_DEV = self.location.hostname === '127.0.0.1' || self.location.hostname === 'localhost';
+const CACHE_NAME = "odine-shell-v3";
+const HOSTNAME = self.location.hostname;
+const IS_LOCAL_DEV =
+  HOSTNAME === "127.0.0.1" ||
+  HOSTNAME === "localhost" ||
+  /^192\.168\./.test(HOSTNAME) ||
+  /^10\./.test(HOSTNAME) ||
+  /^172\.(1[6-9]|2\d|3[01])\./.test(HOSTNAME);
 
 const APP_SHELL = [
-  './',
-  './index.html',
-  './manifest.webmanifest',
-  './assets/logo-mark.svg',
-  './assets/logo-wordmark.svg',
-  './assets/fonts/Vazirmatn-Variable.woff2',
-  './assets/wallpapers/leaves.webp',
-  './assets/signatures/vivid.svg',
-  './assets/signatures/iran.png',
-  './assets/signatures/stipple-petal.svg',
-  './assets/signatures/woven-prism.svg',
-  './styles/tokens.css',
-  './styles/base.css',
-  './styles/layout.css',
-  './styles/components.css',
-  './styles/views.css',
-  './styles/pages.css',
-  './styles/miniPlayer.css',
-  './src/main.js',
-  './src/core/eventBus.js',
-  './src/core/store.js',
-  './src/core/utils.js',
-  './src/core/router.js',
-  './src/core/stats.js',
-  './src/core/derived.js',
-  './src/core/artistPhotos.js',
-  './src/core/importer.js',
-  './src/core/importWorker.js',
-  './src/core/treemapLayout.js',
-  './src/i18n/index.js',
-  './src/i18n/locales/fa.js',
-  './src/i18n/locales/en.js',
-  './src/storage/db.js',
-  './src/lyrics/parser.js',
-  './src/lyrics/controller.js',
-  './src/lyrics/lrclib.js',
-  './src/lyrics/netease.js',
-  './src/lyrics/translator.js',
-  './src/audio/engine.js',
-  './src/audio/tags.js',
-  './src/audio/tagWriter.js',
-  './src/audio/demoSynth.js',
-  './src/audio/dsp/eqNode.js',
-  './src/audio/dsp/normalizer.js',
-  './src/audio/dsp/analyser.js',
-  './src/ui/icons.js',
-  './src/ui/a11y.js',
-  './src/ui/toast.js',
-  './src/ui/wallpapers.js',
-  './src/ui/renderer.js',
-  './src/ui/pages/statsPage.js',
-  './src/ui/pages/albumPage.js',
-  './src/ui/pages/artistPage.js',
-  './src/ui/playerBar.js',
-  './src/ui/rightPanel.js',
-  './src/ui/customSelect.js',
-  './src/ui/nowPlaying.js',
-  './src/ui/miniPlayer.js',
-  './src/ui/lyricsStudio.js',
-  './src/ui/audioDrawer.js',
-  './src/ui/settingsModal.js',
-  './src/ui/batchLyricsModal.js'
+  "./",
+  "./index.html",
+  "./manifest.webmanifest",
+  "./assets/logo-mark.svg",
+  "./assets/logo-wordmark.svg",
+  "./assets/icons/icon-192.png",
+  "./assets/icons/icon-512.png",
+  "./assets/icons/maskable-512.png",
+  "./assets/icons/apple-touch-icon-180.png",
+  "./assets/fonts/Vazirmatn-Variable.woff2",
+  "./assets/wallpapers/leaves.webp",
+  "./assets/signatures/vivid.svg",
+  "./assets/signatures/iran.png",
+  "./assets/signatures/stipple-petal.svg",
+  "./assets/signatures/woven-prism.svg",
+  "./styles/tokens.css",
+  "./styles/base.css",
+  "./styles/layout.css",
+  "./styles/components.css",
+  "./styles/views.css",
+  "./styles/pages.css",
+  "./styles/miniPlayer.css",
+  "./src/main.js",
+  "./src/core/eventBus.js",
+  "./src/core/store.js",
+  "./src/core/utils.js",
+  "./src/core/router.js",
+  "./src/core/stats.js",
+  "./src/core/derived.js",
+  "./src/core/artistPhotos.js",
+  "./src/core/importer.js",
+  "./src/core/importWorker.js",
+  "./src/core/treemapLayout.js",
+  "./src/i18n/index.js",
+  "./src/i18n/locales/fa.js",
+  "./src/i18n/locales/en.js",
+  "./src/storage/db.js",
+  "./src/lyrics/parser.js",
+  "./src/lyrics/controller.js",
+  "./src/lyrics/lrclib.js",
+  "./src/lyrics/netease.js",
+  "./src/lyrics/translator.js",
+  "./src/audio/engine.js",
+  "./src/audio/tags.js",
+  "./src/audio/tagWriter.js",
+  "./src/audio/demoSynth.js",
+  "./src/audio/dsp/eqNode.js",
+  "./src/audio/dsp/normalizer.js",
+  "./src/audio/dsp/analyser.js",
+  "./src/ui/icons.js",
+  "./src/ui/a11y.js",
+  "./src/ui/toast.js",
+  "./src/ui/wallpapers.js",
+  "./src/ui/renderer.js",
+  "./src/ui/pages/statsPage.js",
+  "./src/ui/pages/albumPage.js",
+  "./src/ui/pages/artistPage.js",
+  "./src/ui/playerBar.js",
+  "./src/ui/rightPanel.js",
+  "./src/ui/customSelect.js",
+  "./src/ui/nowPlaying.js",
+  "./src/ui/miniPlayer.js",
+  "./src/ui/lyricsStudio.js",
+  "./src/ui/audioDrawer.js",
+  "./src/ui/settingsModal.js",
+  "./src/ui/batchLyricsModal.js",
 ];
 
-self.addEventListener('install', (event) => {
+self.addEventListener("install", (event) => {
   event.waitUntil(
-    caches.open(CACHE_NAME)
-      .then((cache) => Promise.allSettled(APP_SHELL.map((url) => cache.add(url))))
-      .then(() => self.skipWaiting())
-  );
-});
-
-self.addEventListener('activate', (event) => {
-  event.waitUntil(
-    caches.keys().then((keys) =>
-      Promise.all(
-        keys
-          .filter((key) => key !== CACHE_NAME)
-          .map((key) => caches.delete(key))
+    caches
+      .open(CACHE_NAME)
+      .then((cache) =>
+        Promise.allSettled(APP_SHELL.map((url) => cache.add(url))),
       )
-    ).then(() => self.clients.claim())
+      .then(() => self.skipWaiting()),
   );
 });
 
-self.addEventListener('fetch', (event) => {
-  const { request } = event;
-  if (request.method !== 'GET') return;
+self.addEventListener("activate", (event) => {
+  event.waitUntil(
+    caches
+      .keys()
+      .then((keys) =>
+        Promise.all(
+          keys
+            .filter((key) => key !== CACHE_NAME)
+            .map((key) => caches.delete(key)),
+        ),
+      )
+      .then(() => self.clients.claim()),
+  );
+});
 
+self.addEventListener("fetch", (event) => {
+  const { request } = event;
+  if (request.method !== "GET") return;
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
 
@@ -98,13 +113,27 @@ self.addEventListener('fetch', (event) => {
     event.respondWith(
       fetch(request)
         .then((response) => {
-          if (response && response.status === 200 && response.type === 'basic') {
+          if (
+            response &&
+            response.status === 200 &&
+            response.type === "basic"
+          ) {
             const clone = response.clone();
             caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
           }
           return response;
         })
-        .catch(() => caches.match(request).then((c) => c || (request.mode === 'navigate' ? caches.match('./index.html') : undefined)))
+        .catch(() =>
+          caches
+            .match(request)
+            .then(
+              (c) =>
+                c ||
+                (request.mode === "navigate"
+                  ? caches.match("./index.html")
+                  : undefined),
+            ),
+        ),
     );
     return;
   }
@@ -112,19 +141,30 @@ self.addEventListener('fetch', (event) => {
   // Stale-while-revalidate / cache fallback for offline PWA usage
   event.respondWith(
     caches.match(request).then((cached) => {
-      const networkFetch = fetch(request).then((response) => {
-        if (response && response.status === 200 && response.type === 'basic') {
-          const clone = response.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
-        }
-        return response;
-      }).catch(() => undefined);
-
+      const networkFetch = fetch(request)
+        .then((response) => {
+          if (
+            response &&
+            response.status === 200 &&
+            response.type === "basic"
+          ) {
+            const clone = response.clone();
+            caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
+          }
+          return response;
+        })
+        .catch(() => undefined);
       if (cached) {
         event.waitUntil(networkFetch);
         return cached;
       }
-      return networkFetch.then((res) => res || (request.mode === 'navigate' ? caches.match('./index.html') : undefined));
-    })
+      return networkFetch.then(
+        (res) =>
+          res ||
+          (request.mode === "navigate"
+            ? caches.match("./index.html")
+            : undefined),
+      );
+    }),
   );
 });

@@ -1,19 +1,26 @@
-import { db } from '../storage/db.js';
-import { store } from './store.js';
-import { parseAudioFileTags } from '../audio/tags.js';
-import { embedLyricsInMp3, writeId3TagsAndLyrics } from '../audio/tagWriter.js';
-import { parseLyrics } from '../lyrics/parser.js';
-import { generateId, hashToPlaceholder, normalizeText, stripExtension, toLocaleDigits } from './utils.js';
+import { db } from "../storage/db.js";
+import { store } from "./store.js";
+import { parseAudioFileTags } from "../audio/tags.js";
+import { embedLyricsInMp3, writeId3TagsAndLyrics } from "../audio/tagWriter.js";
+import { parseLyrics } from "../lyrics/parser.js";
+import {
+  generateId,
+  hashToPlaceholder,
+  normalizeText,
+  stripExtension,
+  toLocaleDigits,
+} from "./utils.js";
 
 /**
  * ODINE — High-Performance Background Library Importer
- * · Parses metadata off the Main Thread inside a dedicated Web Worker (desktop)
- * · Mobile: main-thread header-slice parsing (SAF-backed Files are unreliable
- *   when structured-cloned into workers on Android)
- * · Android directory picker is requested in 'read' mode — the Android File
- *   System Access implementation rejects 'readwrite' and burns the tap gesture
- * · Folder walking is stall-guarded, abortable and tolerant of unreadable subfolders
- * · Zero Audio() elements during import; batched single-transaction IDB writes
+ * · Desktop: metadata parsing off the Main Thread in a dedicated Web Worker
+ * · Mobile: main-thread header-slice parsing (SAF File clones are unreliable in workers)
+ * · Android picker requested in 'read' mode (readwrite is rejected there)
+ * · Folder SOURCE handles are persisted: one permission grant per folder covers
+ *   every track, resolved lazily through the directory tree — never per-file prompts
+ * · Imported File snapshots stay in the session memory cache (cheap references,
+ *   bytes remain on disk) so playback/editing never re-prompts after import
+ * · Stall-guarded, abortable folder walking; batched single-transaction IDB writes
  */
 
 export const AUDIO_EXT_RE = /\.(mp3|flac|ogg|opus|wav|m4a|aac|webm)$/i;
@@ -30,60 +37,76 @@ const IDB_BATCH_TIMEOUT_MS = 30000;
 
 /* ── Platform detection ─────────────────────────────────────── */
 export function isAndroid() {
-  return /android/i.test(navigator.userAgent || '');
+  return /android/i.test(navigator.userAgent || "");
 }
 export function isIOS() {
-  const ua = navigator.userAgent || '';
-  return /iP(hone|ad|od)/.test(ua) ||
-    (/Macintosh/.test(ua) && (navigator.maxTouchPoints || 0) > 1);
+  const ua = navigator.userAgent || "";
+  return (
+    /iP(hone|ad|od)/.test(ua) ||
+    (/Macintosh/.test(ua) && (navigator.maxTouchPoints || 0) > 1)
+  );
 }
 export function isMobileDevice() {
   return isAndroid() || isIOS();
 }
 
 /* ── Shared async guards ────────────────────────────────────── */
-function withTimeout(promise, ms, label = 'timeout') {
+function withTimeout(promise, ms, label = "timeout") {
   return new Promise((resolve, reject) => {
     const timer = setTimeout(() => reject(new Error(label)), ms);
     promise.then(
-      (val) => { clearTimeout(timer); resolve(val); },
-      (err) => { clearTimeout(timer); reject(err); }
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      },
     );
   });
 }
 function abortError() {
-  const err = new Error('scan-aborted');
-  err.name = 'AbortError';
+  const err = new Error("scan-aborted");
+  err.name = "AbortError";
   return err;
 }
 
 /* ── Localized import-flow messages (self-contained) ────────── */
 const IMPORT_MSG = {
   fa: {
-    scanning: 'در حال اسکن پوشه… {count} فایل پیدا شد',
-    pickerFailed: 'انتخاب‌گر پوشه باز نشد؛ یک‌بار دیگر بزنید تا انتخاب‌گر کلاسیک باز شود',
-    scanFailed: 'اسکن پوشه کامل نشد؛ دوباره «افزودن پوشه» را بزنید (این‌بار حالت کلاسیک)',
-    folderEmpty: 'در این پوشه هیچ فایل صوتی یا LRC پیدا نشد',
-    iosHint: 'در iPhone/iPad انتخاب پوشه پشتیبانی نمی‌شود؛ آهنگ‌ها را به‌صورت چندتایی انتخاب کنید',
-    importFailed: 'افزودن آهنگ‌ها ناموفق بود؛ لطفاً دوباره تلاش کنید'
+    scanning: "در حال اسکن پوشه… {count} فایل پیدا شد",
+    pickerFailed:
+      "انتخاب‌گر پوشه باز نشد؛ یک‌بار دیگر بزنید تا انتخاب‌گر کلاسیک باز شود",
+    scanFailed:
+      "اسکن پوشه کامل نشد؛ دوباره «افزودن پوشه» را بزنید (این‌بار حالت کلاسیک)",
+    folderEmpty: "در این پوشه هیچ فایل صوتی یا LRC پیدا نشد",
+    iosHint:
+      "در iPhone/iPad انتخاب پوشه پشتیبانی نمی‌شود؛ آهنگ‌ها را به‌صورت چندتایی انتخاب کنید",
+    importFailed: "افزودن آهنگ‌ها ناموفق بود؛ لطفاً دوباره تلاش کنید",
   },
   en: {
-    scanning: 'Scanning folder… {count} files found',
-    pickerFailed: 'Folder picker failed; tap again to open the classic picker',
-    scanFailed: 'Folder scan did not finish; tap “Add folder” again (classic mode this time)',
-    folderEmpty: 'No audio or LRC files found in this folder',
-    iosHint: 'Folder selection is not supported on iPhone/iPad; pick multiple audio files instead',
-    importFailed: 'Import failed; please try again'
-  }
+    scanning: "Scanning folder… {count} files found",
+    pickerFailed: "Folder picker failed; tap again to open the classic picker",
+    scanFailed:
+      "Folder scan did not finish; tap “Add folder” again (classic mode this time)",
+    folderEmpty: "No audio or LRC files found in this folder",
+    iosHint:
+      "Folder selection is not supported on iPhone/iPad; pick multiple audio files instead",
+    importFailed: "Import failed; please try again",
+  },
 };
 export function importMsg(key, params = {}) {
-  const lang = document.documentElement.lang === 'fa' ? 'fa' : 'en';
-  const useFaDigits = lang === 'fa' && store.get('settings')?.persianDigits !== false;
+  const lang = document.documentElement.lang === "fa" ? "fa" : "en";
+  const useFaDigits =
+    lang === "fa" && store.get("settings")?.persianDigits !== false;
   const template = IMPORT_MSG[lang][key] || IMPORT_MSG.en[key] || key;
   return String(template).replace(/\{(\w+)\}/g, (_, k) => {
     const val = params[k];
     if (val === undefined) return `{${k}}`;
-    return typeof val === 'number' ? toLocaleDigits(String(val), useFaDigits) : String(val);
+    return typeof val === "number"
+      ? toLocaleDigits(String(val), useFaDigits)
+      : String(val);
   });
 }
 
@@ -95,19 +118,23 @@ const workerCallbacks = new Map();
 
 function permanentlyDisableWorker() {
   workerFailed = true;
-  try { tagWorker?.terminate(); } catch { /* ignore */ }
+  try {
+    tagWorker?.terminate();
+  } catch {
+    /* ignore */
+  }
   tagWorker = null;
   workerCallbacks.forEach((cb) => cb({}));
   workerCallbacks.clear();
 }
 
 function getTagWorker() {
-  // SAF-backed File clones into workers are unreliable on Android; the
-  // main-thread parser only reads tiny header slices, so it is safe there.
   if (workerFailed || isMobileDevice()) return null;
   if (tagWorker) return tagWorker;
   try {
-    tagWorker = new Worker(new URL('./importWorker.js', import.meta.url), { type: 'module' });
+    tagWorker = new Worker(new URL("./importWorker.js", import.meta.url), {
+      type: "module",
+    });
     tagWorker.onmessage = (event) => {
       const { id, tags } = event.data || {};
       const cb = workerCallbacks.get(id);
@@ -134,7 +161,6 @@ async function parseTagsOffThread(file) {
     const timer = setTimeout(() => {
       if (workerCallbacks.has(id)) {
         workerCallbacks.delete(id);
-        // Wedged worker: permanently fall back so every next file is fast.
         permanentlyDisableWorker();
         resolve({});
       }
@@ -148,12 +174,15 @@ async function parseTagsOffThread(file) {
 }
 
 export function supportsNativeDirectoryPicker() {
-  return typeof window !== 'undefined' && typeof window.showDirectoryPicker === 'function';
+  return (
+    typeof window !== "undefined" &&
+    typeof window.showDirectoryPicker === "function"
+  );
 }
 
 function yieldToBrowser() {
   return new Promise((resolve) => {
-    if (typeof requestIdleCallback === 'function') {
+    if (typeof requestIdleCallback === "function") {
       requestIdleCallback(() => resolve(), { timeout: 60 });
     } else {
       setTimeout(resolve, 16);
@@ -162,32 +191,34 @@ function yieldToBrowser() {
 }
 
 function isAudioFile(file) {
-  return Boolean(file && ((file.type && file.type.startsWith('audio/')) || AUDIO_EXT_RE.test(file.name || '')));
+  return Boolean(
+    file &&
+    ((file.type && file.type.startsWith("audio/")) ||
+      AUDIO_EXT_RE.test(file.name || "")),
+  );
 }
 function isLrcFile(file) {
-  return Boolean(file && LRC_EXT_RE.test(file.name || ''));
+  return Boolean(file && LRC_EXT_RE.test(file.name || ""));
 }
 
 /**
  * Opens the native OS folder picker.
- * Android: single 'read' call (readwrite is rejected there and a second
- * picker call would lose the transient user activation).
- * Desktop: 'readwrite' first, one 'read' retry for restrictive environments.
+ * Android: single 'read' call. Desktop: 'readwrite' first, one 'read' retry.
  */
 export async function pickNativeFolder() {
   if (!supportsNativeDirectoryPicker()) {
-    throw new Error('unsupported');
+    throw new Error("unsupported");
   }
-  const mode = isAndroid() ? 'read' : 'readwrite';
+  const mode = isAndroid() ? "read" : "readwrite";
   try {
     return await window.showDirectoryPicker({ mode });
   } catch (err) {
-    if (err?.name === 'AbortError') return null;
-    if (!isAndroid() && mode === 'readwrite') {
+    if (err?.name === "AbortError") return null;
+    if (!isAndroid() && mode === "readwrite") {
       try {
-        return await window.showDirectoryPicker({ mode: 'read' });
+        return await window.showDirectoryPicker({ mode: "read" });
       } catch (err2) {
-        if (err2?.name === 'AbortError') return null;
+        if (err2?.name === "AbortError") return null;
         throw err2;
       }
     }
@@ -195,11 +226,57 @@ export async function pickNativeFolder() {
   }
 }
 
+/* ── Persisted folder SOURCES (one grant covers the whole tree) ── */
+async function getFolderSources() {
+  const list = await db.getMeta("folderSources", []).catch(() => []);
+  return Array.isArray(list) ? list : [];
+}
+async function registerFolderSource(dirHandle) {
+  if (!dirHandle) return null;
+  const list = await getFolderSources();
+  for (const s of list) {
+    if (!s?.handle) continue;
+    try {
+      if (typeof s.handle.isSameEntry === "function") {
+        if (await s.handle.isSameEntry(dirHandle)) return s.id;
+        continue;
+      }
+    } catch {
+      /* fall through to name match */
+    }
+    if ((s.handle.name || s.name) === (dirHandle.name || "")) return s.id;
+  }
+  const id = generateId("src");
+  list.push({
+    id,
+    handle: dirHandle,
+    name: dirHandle.name || "Folder",
+    addedAt: Date.now(),
+  });
+  await db.setMeta("folderSources", list).catch(() => {});
+  return id;
+}
+async function resolveFileFromSource(source, track) {
+  let segs = String(track.relPath || "")
+    .split("/")
+    .filter(Boolean);
+  const rootName = source.handle.name || source.name || "";
+  if (segs.length && segs[0] === rootName) segs = segs.slice(1);
+  const fileName = segs.pop() || track.fileName;
+  if (!fileName) return null;
+  let dir = source.handle;
+  for (const seg of segs) {
+    dir = await dir.getDirectoryHandle(seg);
+  }
+  const fileHandle = await dir.getFileHandle(fileName);
+  return fileHandle.getFile();
+}
+
 /* ── Robust directory iteration (entries / values / iterable) ── */
 async function* iterateDirEntries(dirHandle) {
-  if (typeof dirHandle.entries === 'function') {
+  if (typeof dirHandle.entries === "function") {
     for await (const pair of dirHandle.entries()) yield pair;
-  } else if (typeof dirHandle.values === 'function') {
+  } else if (typeof dirHandle.values === "function") {
     for await (const entry of dirHandle.values()) yield [entry.name, entry];
   } else {
     for await (const entry of dirHandle) yield [entry.name, entry];
@@ -208,27 +285,32 @@ async function* iterateDirEntries(dirHandle) {
 
 /**
  * Lazily walks a FileSystemDirectoryHandle recursively, yielding { file, handle, relPath }.
- * · signal-aware between every await
- * · per-file getFile() timeout (a wedged SAF document can never stall the walk)
- * · unreadable subfolders are skipped, never fatal
- * · progressRef.ts ticks on EVERY visited entry (used by the stall watchdog)
  */
-export async function* walkDirectoryHandle(dirHandle, prefix = '', signal = null, progressRef = null) {
-  const folderName = prefix || dirHandle.name || '';
+export async function* walkDirectoryHandle(
+  dirHandle,
+  prefix = "",
+  signal = null,
+  progressRef = null,
+) {
+  const folderName = prefix || dirHandle.name || "";
   for await (const [name, entry] of iterateDirEntries(dirHandle)) {
     if (signal?.aborted) return;
     if (progressRef) progressRef.ts = Date.now();
     const relPath = folderName ? `${folderName}/${name}` : name;
-    if (entry.kind === 'directory') {
+    if (entry.kind === "directory") {
       try {
         yield* walkDirectoryHandle(entry, relPath, signal, progressRef);
       } catch {
         // One unreadable subfolder must not kill the whole import
       }
-    } else if (entry.kind === 'file') {
+    } else if (entry.kind === "file") {
       if (AUDIO_EXT_RE.test(name) || LRC_EXT_RE.test(name)) {
         try {
-          const file = await withTimeout(entry.getFile(), GETFILE_TIMEOUT_MS, 'getfile-timeout');
+          const file = await withTimeout(
+            entry.getFile(),
+            GETFILE_TIMEOUT_MS,
+            "getfile-timeout",
+          );
           if (signal?.aborted) return;
           if (progressRef) progressRef.ts = Date.now();
           yield { file, handle: entry, relPath };
@@ -241,27 +323,33 @@ export async function* walkDirectoryHandle(dirHandle, prefix = '', signal = null
 }
 
 /**
- * Collects all audio/LRC entries of a picked folder with a stall watchdog:
- * if the platform iterator wedges (no visited entry for SCAN_STALL_TIMEOUT_MS),
- * it throws instead of leaving the import dock open forever.
+ * Collects all audio/LRC entries of a picked folder with a stall watchdog.
  */
-export async function collectFolderEntries(dirHandle, {
-  signal = null,
-  onFound = null,
-  stallTimeoutMs = SCAN_STALL_TIMEOUT_MS
-} = {}) {
+export async function collectFolderEntries(
+  dirHandle,
+  {
+    signal = null,
+    onFound = null,
+    stallTimeoutMs = SCAN_STALL_TIMEOUT_MS,
+  } = {},
+) {
   const entries = [];
   const progress = { ts: Date.now() };
-  const walker = walkDirectoryHandle(dirHandle, dirHandle.name, signal, progress);
+  const walker = walkDirectoryHandle(
+    dirHandle,
+    dirHandle.name,
+    signal,
+    progress,
+  );
   try {
     while (true) {
       if (signal?.aborted) throw abortError();
       const idleFor = Date.now() - progress.ts;
-      if (idleFor > stallTimeoutMs) throw new Error('scan-stalled');
+      if (idleFor > stallTimeoutMs) throw new Error("scan-stalled");
       const waitMs = Math.max(1000, stallTimeoutMs - idleFor + 1000);
       let next;
       try {
-        next = await withTimeout(walker.next(), waitMs, 'scan-stalled');
+        next = await withTimeout(walker.next(), waitMs, "scan-stalled");
       } catch (err) {
         if (signal?.aborted) throw abortError();
         throw err;
@@ -269,27 +357,45 @@ export async function collectFolderEntries(dirHandle, {
       if (next.done) break;
       entries.push(next.value);
       if (onFound) {
-        try { onFound(entries.length, next.value); } catch { /* ignore */ }
+        try {
+          onFound(entries.length, next.value);
+        } catch {
+          /* ignore */
+        }
       }
     }
   } finally {
-    try { walker.return?.(); } catch { /* ignore */ }
+    try {
+      walker.return?.();
+    } catch {
+      /* ignore */
+    }
   }
   return entries;
 }
 
-async function readEntryFiles(entry, prefix = '') {
+async function readEntryFiles(entry, prefix = "") {
   const out = [];
   if (entry.isFile) {
-    if (!AUDIO_EXT_RE.test(entry.name) && !LRC_EXT_RE.test(entry.name)) return out;
-    const file = await new Promise((resolve) => entry.file(resolve, () => resolve(null)));
-    if (file) out.push({ file, handle: null, relPath: prefix ? `${prefix}/${file.name}` : file.name });
+    if (!AUDIO_EXT_RE.test(entry.name) && !LRC_EXT_RE.test(entry.name))
+      return out;
+    const file = await new Promise((resolve) =>
+      entry.file(resolve, () => resolve(null)),
+    );
+    if (file)
+      out.push({
+        file,
+        handle: null,
+        relPath: prefix ? `${prefix}/${file.name}` : file.name,
+      });
   } else if (entry.isDirectory) {
     const reader = entry.createReader();
     const nextPrefix = prefix ? `${prefix}/${entry.name}` : entry.name;
     let batch = [];
     do {
-      batch = await new Promise((resolve) => reader.readEntries(resolve, () => resolve([])));
+      batch = await new Promise((resolve) =>
+        reader.readEntries(resolve, () => resolve([])),
+      );
       for (const child of batch) {
         const sub = await readEntryFiles(child, nextPrefix);
         out.push(...sub);
@@ -304,13 +410,14 @@ export async function collectDroppedEntries(dataTransfer, signal = null) {
   const items = dataTransfer?.items ? Array.from(dataTransfer.items) : [];
   const fallbackFilesSnapshot = Array.from(dataTransfer?.files || []);
 
-  // Capture ALL sync handles/entries BEFORE any await so the browser doesn't clear DataTransferItemList!
-  const hasHandles = items.some((it) => typeof it.getAsFileSystemHandle === 'function');
+  const hasHandles = items.some(
+    (it) => typeof it.getAsFileSystemHandle === "function",
+  );
   if (hasHandles) {
     const handlePromises = [];
     const fallbacks = [];
     for (const item of items) {
-      if (item.kind !== 'file') continue;
+      if (item.kind !== "file") continue;
       fallbacks.push(item.getAsFile?.() || null);
       handlePromises.push(item.getAsFileSystemHandle().catch(() => null));
     }
@@ -320,30 +427,47 @@ export async function collectDroppedEntries(dataTransfer, signal = null) {
       const handle = handles[i];
       if (handle) {
         try {
-          if (handle.kind === 'directory') {
-            for await (const rec of walkDirectoryHandle(handle, handle.name, signal)) {
+          if (handle.kind === "directory") {
+            for await (const rec of walkDirectoryHandle(
+              handle,
+              handle.name,
+              signal,
+            )) {
               entries.push(rec);
             }
-          } else if (handle.kind === 'file') {
+          } else if (handle.kind === "file") {
             const file = await handle.getFile();
             if (isAudioFile(file) || isLrcFile(file)) {
               entries.push({ file, handle, relPath: file.name });
             }
           }
           continue;
-        } catch { /* fall through to fallback file */ }
+        } catch {
+          /* fall through to fallback file */
+        }
       }
       const fallbackFile = fallbacks[i];
-      if (fallbackFile && (isAudioFile(fallbackFile) || isLrcFile(fallbackFile))) {
-        entries.push({ file: fallbackFile, handle: null, relPath: fallbackFile.name });
+      if (
+        fallbackFile &&
+        (isAudioFile(fallbackFile) || isLrcFile(fallbackFile))
+      ) {
+        entries.push({
+          file: fallbackFile,
+          handle: null,
+          relPath: fallbackFile.name,
+        });
       }
     }
     if (entries.length) return entries;
   }
 
-  const hasWebkit = items.some((it) => typeof it.webkitGetAsEntry === 'function');
+  const hasWebkit = items.some(
+    (it) => typeof it.webkitGetAsEntry === "function",
+  );
   if (hasWebkit) {
-    const webkitEntries = items.map((it) => it.webkitGetAsEntry?.() || null).filter(Boolean);
+    const webkitEntries = items
+      .map((it) => it.webkitGetAsEntry?.() || null)
+      .filter(Boolean);
     for (const entry of webkitEntries) {
       if (signal?.aborted) break;
       const found = await readEntryFiles(entry);
@@ -354,15 +478,18 @@ export async function collectDroppedEntries(dataTransfer, signal = null) {
 
   for (const file of fallbackFilesSnapshot) {
     if (isAudioFile(file) || isLrcFile(file)) {
-      entries.push({ file, handle: null, relPath: file.webkitRelativePath || file.name });
+      entries.push({
+        file,
+        handle: null,
+        relPath: file.webkitRelativePath || file.name,
+      });
     }
   }
   return entries;
 }
 
 /**
- * Multi-layer deduplication index covering BOTH newly imported tracks and legacy tracks
- * that were saved before fileKey/fileName/fileSize existed.
+ * Multi-layer deduplication index covering BOTH newly imported tracks and legacy tracks.
  */
 function buildDedupIndex(existingTracks) {
   const fileKeys = new Set();
@@ -373,11 +500,11 @@ function buildDedupIndex(existingTracks) {
     if (tr.fileName && tr.fileSize) {
       fileKeys.add(`${tr.fileName.toLowerCase()}::${tr.fileSize}`);
     }
-    const normTitle = normalizeText(tr.title || '');
-    const normArtist = normalizeText(tr.artist || '');
+    const normTitle = normalizeText(tr.title || "");
+    const normArtist = normalizeText(tr.artist || "");
     if (normTitle) {
       titleArtistKeys.add(`${normTitle}::${normArtist}`);
-      if (!normArtist || normArtist === 'unknown artist') {
+      if (!normArtist || normArtist === "unknown artist") {
         baseNameKeys.add(normTitle);
       }
     }
@@ -391,11 +518,13 @@ function buildDedupIndex(existingTracks) {
 
 function isDuplicateTrack(dedup, { fileKey, title, artist, album }) {
   if (fileKey && dedup.fileKeys.has(fileKey.toLowerCase())) return true;
-  const normTitle = normalizeText(title || '');
-  const normArtist = normalizeText(artist || '');
-  const normAlbum = normalizeText(album || '');
-  if (normTitle && normArtist && normArtist !== 'unknown artist') {
-    const key = normAlbum ? `${normTitle}::${normArtist}::${normAlbum}` : `${normTitle}::${normArtist}`;
+  const normTitle = normalizeText(title || "");
+  const normArtist = normalizeText(artist || "");
+  const normAlbum = normalizeText(album || "");
+  if (normTitle && normArtist && normArtist !== "unknown artist") {
+    const key = normAlbum
+      ? `${normTitle}::${normArtist}::${normAlbum}`
+      : `${normTitle}::${normArtist}`;
     if (dedup.titleArtistKeys.has(key)) return true;
   }
   return false;
@@ -403,20 +532,22 @@ function isDuplicateTrack(dedup, { fileKey, title, artist, album }) {
 
 function registerTrackInDedup(dedup, { fileKey, title, artist, album }) {
   if (fileKey) dedup.fileKeys.add(fileKey.toLowerCase());
-  const normTitle = normalizeText(title || '');
-  const normArtist = normalizeText(artist || '');
-  const normAlbum = normalizeText(album || '');
-  if (normTitle && normArtist && normArtist !== 'unknown artist') {
-    const key = normAlbum ? `${normTitle}::${normArtist}::${normAlbum}` : `${normTitle}::${normArtist}`;
+  const normTitle = normalizeText(title || "");
+  const normArtist = normalizeText(artist || "");
+  const normAlbum = normalizeText(album || "");
+  if (normTitle && normArtist && normArtist !== "unknown artist") {
+    const key = normAlbum
+      ? `${normTitle}::${normArtist}::${normAlbum}`
+      : `${normTitle}::${normArtist}`;
     dedup.titleArtistKeys.add(key);
   }
 }
 
-async function processSingleAudio(entry, lrcByBase) {
+async function processSingleAudio(entry, lrcByBase, sourceId = null) {
   const { file, handle, relPath } = entry;
   const tags = await parseTagsOffThread(file);
   const baseName = stripExtension(file.name);
-  const id = generateId('trk');
+  const id = generateId("trk");
 
   // Priority: sidecar .lrc > embedded SYLT > FLAC SYNCEDLYRICS > embedded USLT
   let rawLyrics = null;
@@ -425,41 +556,42 @@ async function processSingleAudio(entry, lrcByBase) {
   const lowerBase = baseName.toLowerCase();
   if (lrcByBase.has(lowerBase)) {
     rawLyrics = lrcByBase.get(lowerBase);
-    lyricSource = 'sidecar-lrc';
+    lyricSource = "sidecar-lrc";
     parsedLyrics = parseLyrics(rawLyrics, lyricSource);
   } else if (tags.sylt && tags.sylt.length) {
-    lyricSource = 'embedded-sylt';
+    lyricSource = "embedded-sylt";
     parsedLyrics = parseLyrics(tags.sylt, lyricSource);
     rawLyrics = JSON.stringify(tags.sylt);
   } else if (tags.syncedLyrics) {
     rawLyrics = tags.syncedLyrics;
-    lyricSource = 'embedded-flac';
+    lyricSource = "embedded-flac";
     parsedLyrics = parseLyrics(rawLyrics, lyricSource);
   } else if (tags.uslt) {
     rawLyrics = tags.uslt;
-    lyricSource = tags.format === 'FLAC' ? 'embedded-flac' : 'embedded-uslt';
+    lyricSource = tags.format === "FLAC" ? "embedded-flac" : "embedded-uslt";
     parsedLyrics = parseLyrics(rawLyrics, lyricSource);
   }
 
-  const folder = relPath && relPath.includes('/')
-    ? relPath.split('/').slice(0, -1).join('/')
-    : '';
+  const folder =
+    relPath && relPath.includes("/")
+      ? relPath.split("/").slice(0, -1).join("/")
+      : "";
   const title = tags.title || baseName;
-  const artist = tags.artist || 'Unknown Artist';
+  const artist = tags.artist || "Unknown Artist";
   const fileKey = `${file.name.toLowerCase()}::${file.size || 0}`;
 
   const track = {
     id,
     title,
     artist,
-    albumArtist: tags.albumArtist || '',
-    album: tags.album || '',
-    year: tags.year || '',
+    albumArtist: tags.albumArtist || "",
+    album: tags.album || "",
+    year: tags.year || "",
     duration: Number.isFinite(tags.duration) ? tags.duration : 0,
-    format: tags.format || (file.name.split('.').pop() || '').toUpperCase(),
+    format: tags.format || (file.name.split(".").pop() || "").toUpperCase(),
     sampleRate: tags.sampleRate || 0,
-    track: tags.track || '',
-    genre: tags.genre || '',
+    track: tags.track || "",
+    genre: tags.genre || "",
     cover: tags.cover || null,
     ph: hashToPlaceholder(title),
     lyricFormat: parsedLyrics?.format || null,
@@ -468,8 +600,10 @@ async function processSingleAudio(entry, lrcByBase) {
     fileSize: file.size || 0,
     fileKey,
     folder,
+    relPath: relPath || file.name,
+    sourceId: sourceId || null,
     hasHandle: Boolean(handle),
-    addedAt: Date.now()
+    addedAt: Date.now(),
   };
 
   return {
@@ -477,24 +611,35 @@ async function processSingleAudio(entry, lrcByBase) {
     file,
     handle: handle || null,
     baseName,
-    lyricsRecord: parsedLyrics && rawLyrics
-      ? { id, raw: rawLyrics, source: lyricSource, format: parsedLyrics.format, updatedAt: Date.now() }
-      : null
+    lyricsRecord:
+      parsedLyrics && rawLyrics
+        ? {
+            id,
+            raw: rawLyrics,
+            source: lyricSource,
+            format: parsedLyrics.format,
+            updatedAt: Date.now(),
+          }
+        : null,
   };
 }
 
 /**
  * Fast, non-blocking batch importer with zero full-audio browser bloat.
  */
-export async function streamImportEntries(entries, {
-  existingTracks = [],
-  autoSaveBlobs = false,
-  memoryBlobs,
-  signal = null,
-  onProgress = () => {},
-  onBatch = () => {},
-  onLrcOnly = () => {}
-} = {}) {
+export async function streamImportEntries(
+  entries,
+  {
+    existingTracks = [],
+    autoSaveBlobs = false,
+    memoryBlobs,
+    dirHandle = null,
+    signal = null,
+    onProgress = () => {},
+    onBatch = () => {},
+    onLrcOnly = () => {},
+  } = {},
+) {
   if (!entries || !entries.length) {
     return { imported: 0, skipped: 0, cancelled: false };
   }
@@ -517,8 +662,13 @@ export async function streamImportEntries(entries, {
     try {
       const base = stripExtension(lrcEntry.file.name).toLowerCase();
       lrcByBase.set(base, await lrcEntry.file.text());
-    } catch { /* ignore */ }
+    } catch {
+      /* ignore */
+    }
   }
+
+  // Persist the folder SOURCE once — a single future permission grant covers all tracks
+  const sourceId = dirHandle ? await registerFolderSource(dirHandle) : null;
 
   const dedup = buildDedupIndex(existingTracks);
 
@@ -552,22 +702,31 @@ export async function streamImportEntries(entries, {
     const lyricsRecords = [];
     for (const r of batchResults) {
       tracks.push(r.track);
+      // Session memory cache ALWAYS holds the lazy File snapshot (a cheap
+      // reference — audio bytes stay on disk). This guarantees zero permission
+      // prompts for playback/editing for the whole session after import.
+      if (memoryBlobs) memoryBlobs.set(r.track.id, r.file);
       if (r.handle) {
         handleRecords.push({ id: r.track.id, handle: r.handle });
       } else if (autoSaveBlobs) {
         blobRecords.push({ id: r.track.id, blob: r.file });
-      } else if (memoryBlobs) {
-        memoryBlobs.set(r.track.id, r.file);
       }
       if (r.lyricsRecord) lyricsRecords.push(r.lyricsRecord);
     }
-    // Watchdog: a wedged IndexedDB transaction must reject, never hang the dock.
-    await withTimeout(Promise.all([
-      db.saveTracksBatch(tracks),
-      blobRecords.length ? db.saveBlobsBatch(blobRecords) : Promise.resolve(),
-      handleRecords.length ? db.saveHandlesBatch(handleRecords) : Promise.resolve(),
-      lyricsRecords.length ? db.saveLyricsBatch(lyricsRecords) : Promise.resolve()
-    ]), IDB_BATCH_TIMEOUT_MS, 'idb-batch-timeout');
+    await withTimeout(
+      Promise.all([
+        db.saveTracksBatch(tracks),
+        blobRecords.length ? db.saveBlobsBatch(blobRecords) : Promise.resolve(),
+        handleRecords.length
+          ? db.saveHandlesBatch(handleRecords)
+          : Promise.resolve(),
+        lyricsRecords.length
+          ? db.saveLyricsBatch(lyricsRecords)
+          : Promise.resolve(),
+      ]),
+      IDB_BATCH_TIMEOUT_MS,
+      "idb-batch-timeout",
+    );
     imported += tracks.length;
     onBatch(tracks, { processed, total, imported, skipped });
   };
@@ -585,17 +744,21 @@ export async function streamImportEntries(entries, {
       if (signal?.aborted) break;
       const chunk = slice.slice(i, i + WORKER_CONCURRENCY);
       const settled = await Promise.all(
-        chunk.map((entry) => processSingleAudio(entry, lrcByBase).catch(() => null))
+        chunk.map((entry) =>
+          processSingleAudio(entry, lrcByBase, sourceId).catch(() => null),
+        ),
       );
       for (const item of settled) {
         processed++;
         if (!item) continue;
-        if (isDuplicateTrack(dedup, {
-          fileKey: item.track.fileKey,
-          baseName: item.baseName,
-          title: item.track.title,
-          artist: item.track.artist
-        })) {
+        if (
+          isDuplicateTrack(dedup, {
+            fileKey: item.track.fileKey,
+            baseName: item.baseName,
+            title: item.track.title,
+            artist: item.track.artist,
+          })
+        ) {
           skipped++;
           continue;
         }
@@ -603,11 +766,16 @@ export async function streamImportEntries(entries, {
           fileKey: item.track.fileKey,
           baseName: item.baseName,
           title: item.track.title,
-          artist: item.track.artist
+          artist: item.track.artist,
         });
         batchResults.push(item);
       }
-      onProgress({ processed, total, imported: imported + batchResults.length, skipped });
+      onProgress({
+        processed,
+        total,
+        imported: imported + batchResults.length,
+        skipped,
+      });
     }
 
     await flushBatch(batchResults);
@@ -621,8 +789,9 @@ export async function streamImportEntries(entries, {
 }
 
 /**
- * Resolves a playable File/Blob for a track ID:
- * memory session cache -> native FileSystemFileHandle -> legacy IndexedDB blob.
+ * Resolves a playable File/Blob for a track ID without per-file prompts:
+ * session memory → LRU → granted file handle → folder SOURCE (one grant for
+ * the whole tree) → legacy per-file request → legacy IndexedDB blob.
  */
 const handleBlobLru = new Map();
 function rememberHandleBlob(trackId, file) {
@@ -635,19 +804,25 @@ function rememberHandleBlob(trackId, file) {
 }
 
 export async function inspectLibraryHandles() {
-  const supported = supportsNativeDirectoryPicker();
-  if (!supported) {
-    return { supported: false, totalHandles: 0, writableCount: 0, pendingCount: 0 };
+  // Chrome/Android File System Access is read-only — the write panel must say so
+  // truthfully instead of reporting a false "all writable" state.
+  if (!supportsNativeDirectoryPicker() || isAndroid()) {
+    return {
+      supported: false,
+      totalHandles: 0,
+      writableCount: 0,
+      pendingCount: 0,
+    };
   }
   const records = await db.getAllHandles().catch(() => []);
   let writableCount = 0;
   let pendingCount = 0;
   for (const rec of records) {
     const h = rec?.handle;
-    if (!h || typeof h.queryPermission !== 'function') continue;
+    if (!h || typeof h.queryPermission !== "function") continue;
     try {
-      const perm = await h.queryPermission({ mode: 'readwrite' });
-      if (perm === 'granted') writableCount++;
+      const perm = await h.queryPermission({ mode: "readwrite" });
+      if (perm === "granted") writableCount++;
       else pendingCount++;
     } catch {
       pendingCount++;
@@ -657,49 +832,57 @@ export async function inspectLibraryHandles() {
     supported: true,
     totalHandles: writableCount + pendingCount,
     writableCount,
-    pendingCount
+    pendingCount,
   };
 }
 
 export async function requestLibraryWritePermission() {
-  const supported = supportsNativeDirectoryPicker();
-  if (!supported) {
-    return { supported: false, totalHandles: 0, writableCount: 0, pendingCount: 0, newlyGranted: 0 };
+  if (!supportsNativeDirectoryPicker() || isAndroid()) {
+    return {
+      supported: false,
+      totalHandles: 0,
+      writableCount: 0,
+      pendingCount: 0,
+      newlyGranted: 0,
+    };
   }
-  const records = await db.getAllHandles().catch(() => []);
-  let writableCount = 0;
-  let pendingCount = 0;
-  let newlyGranted = 0;
-  for (const rec of records) {
-    const h = rec?.handle;
-    if (!h || typeof h.queryPermission !== 'function') continue;
+  const before = await inspectLibraryHandles();
+
+  // ONE request per folder SOURCE covers every child file (desktop semantics)
+  const sources = await getFolderSources();
+  for (const s of sources) {
+    const h = s?.handle;
+    if (!h || typeof h.queryPermission !== "function") continue;
     try {
-      let perm = await h.queryPermission({ mode: 'readwrite' });
-      if (perm === 'granted') {
-        writableCount++;
-        continue;
-      }
-      if (typeof h.requestPermission === 'function') {
-        perm = await h.requestPermission({ mode: 'readwrite' });
-        if (perm === 'granted') {
-          writableCount++;
-          newlyGranted++;
-        } else {
-          pendingCount++;
-        }
-      } else {
-        pendingCount++;
+      let perm = await h.queryPermission({ mode: "readwrite" });
+      if (perm !== "granted" && typeof h.requestPermission === "function") {
+        await h.requestPermission({ mode: "readwrite" });
       }
     } catch {
-      pendingCount++;
+      /* gesture consumed or denied — final inspect reports the truth */
     }
   }
+
+  // Legacy tracks without a folder source still need individual requests
+  const records = await db.getAllHandles().catch(() => []);
+  for (const rec of records) {
+    const h = rec?.handle;
+    if (!h || typeof h.queryPermission !== "function") continue;
+    try {
+      const perm = await h.queryPermission({ mode: "readwrite" });
+      if (perm !== "granted" && typeof h.requestPermission === "function") {
+        await h.requestPermission({ mode: "readwrite" });
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
+  // Single source of truth: toast count and panel status derive from the SAME query
+  const after = await inspectLibraryHandles();
   return {
-    supported: true,
-    totalHandles: writableCount + pendingCount,
-    writableCount,
-    pendingCount,
-    newlyGranted
+    ...after,
+    newlyGranted: Math.max(0, after.writableCount - before.writableCount),
   };
 }
 
@@ -711,45 +894,94 @@ export async function resolveTrackBlob(trackId, memoryBlobs) {
     handleBlobLru.set(trackId, cached);
     return cached;
   }
+
+  const track = await db.getTrack(trackId).catch(() => null);
   const handle = await db.getHandle(trackId).catch(() => null);
+
+  // 1. Direct file handle — only if already granted (never prompt per file here)
   if (handle) {
     try {
-      const perm = await handle.queryPermission?.({ mode: 'read' });
-      if (perm !== 'granted') {
-        const req = await handle.requestPermission?.({ mode: 'read' });
-        if (req !== 'granted') return null;
+      const perm = await handle.queryPermission?.({ mode: "read" });
+      if (perm === "granted") {
+        const file = await handle.getFile();
+        rememberHandleBlob(trackId, file);
+        memoryBlobs?.set(trackId, file);
+        return file;
       }
-      const file = await handle.getFile();
-      rememberHandleBlob(trackId, file);
-      return file;
     } catch {
-      return null;
+      /* fall through to folder source */
     }
   }
+
+  // 2. Folder SOURCE — one read grant covers the entire imported tree
+  if (track?.sourceId) {
+    const sources = await getFolderSources();
+    const source = sources.find((s) => s?.id === track.sourceId && s.handle);
+    if (source) {
+      try {
+        let perm = await source.handle.queryPermission?.({ mode: "read" });
+        if (perm !== "granted") {
+          perm = await source.handle.requestPermission?.({ mode: "read" });
+        }
+        if (perm === "granted") {
+          const file = await resolveFileFromSource(source, track);
+          if (file) {
+            rememberHandleBlob(trackId, file);
+            memoryBlobs?.set(trackId, file);
+            return file;
+          }
+        }
+      } catch {
+        /* no gesture / denied / moved file — fall through */
+      }
+    }
+  }
+
+  // 3. Legacy handle without a folder source (pre-update imports)
+  if (handle) {
+    try {
+      const req = await handle.requestPermission?.({ mode: "read" });
+      if (req === "granted") {
+        const file = await handle.getFile();
+        rememberHandleBlob(trackId, file);
+        memoryBlobs?.set(trackId, file);
+        return file;
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
   return db.getBlob(trackId);
 }
 
-async function writeTaggedBlobToHandleOrDownload(track, taggedBlob, { onBeforeWrite, onAfterWrite, suffix = '_updated' } = {}) {
+async function writeTaggedBlobToHandleOrDownload(
+  track,
+  taggedBlob,
+  { onBeforeWrite, onAfterWrite, suffix = "_updated" } = {},
+) {
   const handle = await db.getHandle(track.id).catch(() => null);
   let writeError = null;
-  if (handle && typeof handle.createWritable === 'function') {
+  if (handle && typeof handle.createWritable === "function" && !isAndroid()) {
     try {
-      let perm = await handle.queryPermission?.({ mode: 'readwrite' });
-      if (perm !== 'granted') {
-        perm = await handle.requestPermission?.({ mode: 'readwrite' });
+      let perm = await handle.queryPermission?.({ mode: "readwrite" });
+      if (perm !== "granted") {
+        perm = await handle.requestPermission?.({ mode: "readwrite" });
       }
-      if (perm === 'granted') {
-        if (typeof onBeforeWrite === 'function') await onBeforeWrite();
+      if (perm === "granted") {
+        if (typeof onBeforeWrite === "function") await onBeforeWrite();
         try {
           if (!taggedBlob || taggedBlob.size === 0) {
-            throw new Error('empty-blob');
+            throw new Error("empty-blob");
           }
-          const writable = await handle.createWritable({ keepExistingData: false });
+          const writable = await handle.createWritable({
+            keepExistingData: false,
+          });
           try {
             await writable.write(taggedBlob);
             await writable.close();
           } catch (writeErr) {
-            if (typeof writable.abort === 'function') {
+            if (typeof writable.abort === "function") {
               await writable.abort().catch(() => {});
             }
             throw writeErr;
@@ -757,61 +989,95 @@ async function writeTaggedBlobToHandleOrDownload(track, taggedBlob, { onBeforeWr
           try {
             const fresh = await handle.getFile();
             rememberHandleBlob(track.id, fresh);
-          } catch { /* ignore */ }
-          if (typeof onAfterWrite === 'function') await onAfterWrite(taggedBlob);
-          return { mode: 'disk', blob: taggedBlob };
+          } catch {
+            /* ignore */
+          }
+          if (typeof onAfterWrite === "function")
+            await onAfterWrite(taggedBlob);
+          return { mode: "disk", blob: taggedBlob };
         } catch (innerErr) {
-          if (typeof onAfterWrite === 'function') await onAfterWrite(null);
+          if (typeof onAfterWrite === "function") await onAfterWrite(null);
           throw innerErr;
         }
       } else {
-        writeError = new Error('permission-denied');
+        writeError = new Error("permission-denied");
       }
     } catch (err) {
       writeError = err;
-      console.warn('[ODINE] Direct disk write failed:', err?.name, err?.message);
+      console.warn(
+        "[ODINE] Direct disk write failed:",
+        err?.name,
+        err?.message,
+      );
     }
   } else {
-    writeError = new Error('no-handle');
+    writeError = new Error("no-handle");
   }
 
-  const a = document.createElement('a');
+  const a = document.createElement("a");
   a.href = URL.createObjectURL(taggedBlob);
-  a.download = `${(track.title || 'track').replace(/[\\/:*?"<>|]/g, '_')}${suffix}.mp3`;
+  a.download = `${(track.title || "track").replace(/[\\/:*?"<>|]/g, "_")}${suffix}.mp3`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 3000);
-  return { mode: 'download', blob: taggedBlob, reason: writeError?.name || writeError?.message || 'unknown' };
+  return {
+    mode: "download",
+    blob: taggedBlob,
+    reason: writeError?.name || writeError?.message || "unknown",
+  };
 }
 
 /**
  * Embeds lyrics (USLT + SYLT) into an MP3 file.
  * Writes directly back to disk via FileSystemFileHandle when writable; otherwise downloads.
  */
-export async function embedLyricsIntoTrackFile(track, lrcText, parsedLines = [], langCode = 'fas', memoryBlobs = null, hooks = {}) {
-  if (!track) throw new Error('no-track');
-  if ((track.format || '').toUpperCase() !== 'MP3') {
-    throw new Error('not-mp3');
+export async function embedLyricsIntoTrackFile(
+  track,
+  lrcText,
+  parsedLines = [],
+  langCode = "fas",
+  memoryBlobs = null,
+  hooks = {},
+) {
+  if (!track) throw new Error("no-track");
+  if ((track.format || "").toUpperCase() !== "MP3") {
+    throw new Error("not-mp3");
   }
   const blob = await resolveTrackBlob(track.id, memoryBlobs);
-  if (!blob) throw new Error('no-blob');
-  const taggedBlob = await embedLyricsInMp3(blob, lrcText, parsedLines, langCode);
+  if (!blob) throw new Error("no-blob");
+  const taggedBlob = await embedLyricsInMp3(
+    blob,
+    lrcText,
+    parsedLines,
+    langCode,
+  );
   if (memoryBlobs?.has(track.id)) memoryBlobs.set(track.id, taggedBlob);
   rememberHandleBlob(track.id, taggedBlob);
-  return writeTaggedBlobToHandleOrDownload(track, taggedBlob, { ...hooks, suffix: '_lyrics' });
+  return writeTaggedBlobToHandleOrDownload(track, taggedBlob, {
+    ...hooks,
+    suffix: "_lyrics",
+  });
 }
 
 /**
  * Embeds full ID3v2.3 tags, optional album art, and optional lyrics into an MP3 file.
  */
-export async function embedTagsAndLyricsIntoTrackFile(track, tagOpts, memoryBlobs = null, hooks = {}) {
-  if (!track) throw new Error('no-track');
-  if ((track.format || '').toUpperCase() !== 'MP3') {
-    throw new Error('not-mp3');
+export async function embedTagsAndLyricsIntoTrackFile(
+  track,
+  tagOpts,
+  memoryBlobs = null,
+  hooks = {},
+) {
+  if (!track) throw new Error("no-track");
+  if ((track.format || "").toUpperCase() !== "MP3") {
+    throw new Error("not-mp3");
   }
   const blob = await resolveTrackBlob(track.id, memoryBlobs);
-  if (!blob) throw new Error('no-blob');
+  if (!blob) throw new Error("no-blob");
   const taggedBlob = await writeId3TagsAndLyrics(blob, tagOpts);
   if (memoryBlobs?.has(track.id)) memoryBlobs.set(track.id, taggedBlob);
   rememberHandleBlob(track.id, taggedBlob);
-  return writeTaggedBlobToHandleOrDownload(track, taggedBlob, { ...hooks, suffix: '_tagged' });
+  return writeTaggedBlobToHandleOrDownload(track, taggedBlob, {
+    ...hooks,
+    suffix: "_tagged",
+  });
 }

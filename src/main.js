@@ -87,7 +87,7 @@ function setImportProgressUI({ open, done = 0, total = 0, text = null }) {
   if (label) label.textContent = text || t("toasts.importing", { done, total });
 }
 
-async function runStreamingImport(entries) {
+async function runStreamingImport(entries, { dirHandle = null } = {}) {
   if (!entries || !entries.length) return;
   // Cancel any prior scan/import gracefully before starting a new one
   if (activeScanController) {
@@ -135,6 +135,7 @@ async function runStreamingImport(entries) {
       existingTracks: store.get("tracks"),
       autoSaveBlobs: store.get("settings").autoSaveBlobs,
       memoryBlobs,
+      dirHandle,
       signal: controller.signal,
       onProgress: ({ processed, total }) => {
         setImportProgressUI({ open: true, done: processed, total });
@@ -273,7 +274,7 @@ async function openNativeOrFallbackFolder(folderInput) {
     showToast(importMsg("folderEmpty"));
     return;
   }
-  await runStreamingImport(entries);
+  await runStreamingImport(entries, { dirHandle });
 }
 
 async function attachLyricsToTrack(trackId, rawText, source = "sidecar-lrc") {
