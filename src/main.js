@@ -31,6 +31,9 @@ import { initCustomSelects, refreshCustomSelectLabels } from './ui/customSelect.
 import { showToast } from './ui/toast.js';
 import { showPromptModal, showConfirmModal, showShortcutsSheet } from './ui/a11y.js';
 import { loadArtistPhotoCache } from './core/artistPhotos.js';
+import { stats } from './core/stats.js';
+import { initBatchLyricsModal } from './ui/batchLyricsModal.js';
+import { router } from './core/router.js';
 
 /**
  * ODINE — Application Bootstrap & Orchestrator
@@ -443,32 +446,20 @@ async function commitTrackLoad(track, trackId, autoplay, reqId) {
   }
   if (!blob || reqId !== playRequestId) return;
 
-  const { fadeOutMs, fadeInMs } = audioEngine.getSmartFadeMs(store.get('settings').crossfade);
+  const s = store.get('settings');
+  audioEngine.setAnalyzerEnabled(s.progressiveAnalyze !== false);
+  const { fadeOutMs, fadeInMs } = audioEngine.getSmartFadeMs(s.crossfade, trackId);
   await audioEngine.transitionToBlob(blob, {
     autoplay,
     fadeOutMs,
     fadeInMs
   });
+  if (s.progressiveAnalyze !== false) {
+    audioEngine.enqueueAnalysis(trackId, blob);
+  }
 }
 
-let activePlayTrackId = null;
-let activePlayStartTime = 0;
-let activePlayCounted = false;
-let activePlayElapsedSec = 0;
-
-function recordPlayCount(trackId, elapsedSec) {
-  if (!trackId) return;
-  const counts = { ...(store.get('playCounts') || {}) };
-  counts[trackId] = (counts[trackId] || 0) + 1;
-  store.set('playCounts', counts);
-  const hist = [
-    ...(store.get('playHistory') || []),
-    { trackId, ts: Date.now(), duration: Math.max(0, Math.round(elapsedSec)) }
-  ].slice(-1000);
-  store.set('playHistory', hist);
-  db.setMeta('playCounts', counts);
-  db.setMeta('playHistory', hist);
-}
+let activePlayTrackId = null;   // compatibility guard for legacy listeners
 
 async function playTrack(trackId, autoplay = true) {
   const track = store.get('tracks').find((tr) => tr.id === trackId);
@@ -484,11 +475,9 @@ async function playTrack(trackId, autoplay = true) {
     pendingLoadTimer = null;
   }
 
-  // Reset per-track play threshold tracker
+  // Session-based listening telemetry — measured in real audio time (see core/stats.js)
+  stats.beginSession(trackId, track.duration || 0);
   activePlayTrackId = trackId;
-  activePlayCounted = false;
-  activePlayElapsedSec = 0;
-  activePlayStartTime = autoplay ? Date.now() : 0;
 
   // 1. Update UI state SYNCHRONOUSLY (0ms latency — feels like swiping pre-loaded cards!)
   store.set('activeLyricIndex', -1);
@@ -676,19 +665,53 @@ async function toggleFavorite(trackId) {
   await db.setMeta('favorites', Array.from(favs));
 }
 
+// Which nav button lights up for detail routes
+const VIEW_NAV_PARENT = {
+  album: 'albums',
+  artist: 'artists',
+  playlist: 'playlists'
+};
+
 function setView(viewName) {
   store.set('view', viewName);
   document.querySelectorAll('.view').forEach((v) => {
     v.classList.toggle('active', v.dataset.view === viewName);
   });
+  const navView = VIEW_NAV_PARENT[viewName] || viewName;
   document.querySelectorAll('[data-view]').forEach((el) => {
     if (el.classList.contains('view')) return;
-    const active = el.dataset.view === viewName;
+    const active = el.dataset.view === navView;
     el.classList.toggle('active', active);
     el.setAttribute('aria-pressed', String(active));
   });
   const wrap = document.querySelector('.view-wrap');
   if (wrap) wrap.scrollTop = 0;
+}
+
+/**
+ * Router callback: translate a parsed route into app state + active view.
+ * Order matters — identity keys are set BEFORE the view switch so the
+ * renderer's dirty-view listeners see a consistent state.
+ */
+function applyRoute(route) {
+  const { name, params } = route || { name: 'home', params: {} };
+  if (name === 'album') {
+    store.set('activeAlbumKey', params?.key || null);
+  } else if (store.state.activeAlbumKey != null) {
+    store.set('activeAlbumKey', null);
+  }
+  if (name === 'artist') {
+    store.set('activeArtistName', params?.name || null);
+  } else if (store.state.activeArtistName != null) {
+    store.set('activeArtistName', null);
+  }
+  if (name === 'playlist') {
+    store.set('activePlaylistId', params?.id || null);
+  } else if (store.state.activePlaylistId != null) {
+    store.set('activePlaylistId', null);
+  }
+
+  setView(name);
 }
 
 async function loadAndPlayDemo() {
@@ -794,10 +817,21 @@ async function boot() {
   const sidebarBackdrop = document.getElementById('sidebar-backdrop');
   const sidebarToggleBtn = document.getElementById('btn-sidebar-toggle');
 
+  // Pending fade-out timer so the backdrop animates away before hiding
+  let sidebarCloseTimer = null;
+
   const closeMobileSidebar = () => {
-    sidebarEl?.classList.remove('open-mobile');
-    if (sidebarBackdrop) sidebarBackdrop.hidden = true;
+    if (!sidebarEl || !sidebarEl.classList.contains('open-mobile')) return;
+    sidebarEl.classList.remove('open-mobile');
     sidebarToggleBtn?.setAttribute('aria-expanded', 'false');
+    if (sidebarBackdrop) {
+      clearTimeout(sidebarCloseTimer);
+      sidebarBackdrop.classList.add('is-closing');
+      sidebarCloseTimer = setTimeout(() => {
+        sidebarBackdrop.hidden = true;
+        sidebarBackdrop.classList.remove('is-closing');
+      }, 220);
+    }
   };
 
   const toggleSidebar = () => {
@@ -805,8 +839,12 @@ async function boot() {
     if (window.innerWidth <= 1024) {
       const opening = !sidebarEl.classList.contains('open-mobile');
       sidebarEl.classList.toggle('open-mobile', opening);
-      if (sidebarBackdrop) sidebarBackdrop.hidden = !opening;
       sidebarToggleBtn?.setAttribute('aria-expanded', String(opening));
+      if (sidebarBackdrop) {
+        clearTimeout(sidebarCloseTimer);
+        sidebarBackdrop.classList.remove('is-closing');
+        sidebarBackdrop.hidden = !opening;
+      }
     } else {
       const next = !sidebarEl.classList.contains('collapsed');
       sidebarEl.classList.toggle('collapsed', next);
@@ -827,9 +865,7 @@ async function boot() {
     if (el.classList.contains('view')) return;
     el.addEventListener('click', () => {
       if (window.innerWidth <= 1024) closeMobileSidebar();
-      if (el.dataset.view === 'playlists') store.set('activePlaylistId', null);
-      if (el.dataset.view === 'artists') store.set('activeArtistName', null);
-      setView(el.dataset.view);
+      router.navigate(`#/${el.dataset.view}`);
       if (window.innerWidth <= 820) {
         const ws = document.querySelector('.workspace');
         if (ws?.classList.contains('panel-open')) {
@@ -844,261 +880,15 @@ async function boot() {
     });
   });
 
-  document.querySelectorAll('[data-action="open-audio-lab"]').forEach((el) => {
-    el.addEventListener('click', () => {
-      nowPlaying.close();
-      settingsModal.open?.();
-      document.querySelector('[data-set-goto="playback-eq"]')?.click();
-    });
-  });
+  // Equalizer / Audio Lab is handled exclusively by audioDrawer.js (#audio-lab-modal)
 
   bus.on('lyrics:fetch-source', ({ source, trackId }) => {
     const id = trackId || store.get('currentTrackId');
     if (id) fetchLyricsBySource(id, source || 'auto', { silent: false });
   });
 
-  // Golden-Ratio Batch Lyrics Controller (runs in background when modal closes; only Stop cancels)
-  const batchModal = document.getElementById('batch-lyrics-modal');
-  const batchSourceField = document.getElementById('batch-source-field');
-  const batchSourceSel = document.getElementById('batch-source-sel');
-  const batchSkipInstEl = document.getElementById('batch-skip-inst');
-  const batchLowDataEl = document.getElementById('batch-low-data');
-  const batchWelcomeEl = document.getElementById('batch-welcome');
-  const batchEligibleBadge = document.getElementById('batch-eligible-badge');
-  const batchProgressArea = document.getElementById('batch-progress-area');
-  const batchStatusEl = document.getElementById('batch-status-text');
-  const batchPctEl = document.getElementById('batch-percent-text');
-  const batchFillEl = document.getElementById('batch-progress-fill');
-  const batchKpiOk = document.getElementById('batch-kpi-ok');
-  const batchKpiInst = document.getElementById('batch-kpi-inst');
-  const batchKpiSkip = document.getElementById('batch-kpi-skip');
-  const batchKpiFail = document.getElementById('batch-kpi-fail');
-  const batchLogEl = document.getElementById('batch-log');
-  const batchStartBtn = document.getElementById('batch-btn-start');
-  const batchPauseBtn = document.getElementById('batch-btn-pause');
-  const batchStopBtn = document.getElementById('batch-btn-stop');
-  const sbBatchBtn = document.getElementById('sb-batch-btn');
-  const sbBatchPct = document.getElementById('sb-batch-pct');
-
-  let batchMode = 'fetch';
-  let batchRunning = false;
-  let batchPaused = false;
-  let batchCancelled = false;
-
-  const syncSidebarBatch = (pct = 0, running = false) => {
-    if (!sbBatchBtn) return;
-    sbBatchBtn.classList.toggle('is-running', running);
-    sbBatchBtn.style.setProperty('--batch-pct', `${pct}%`);
-    if (sbBatchPct) sbBatchPct.textContent = `${pct}%`;
-  };
-
-  const isSwitchOn = (el, fallback = true) =>
-    el ? el.getAttribute('aria-checked') === 'true' : fallback;
-  const setSwitchState = (el, on) => {
-    if (el) el.setAttribute('aria-checked', String(Boolean(on)));
-  };
-
-  const getBatchEligible = (mode) => {
-    const all = store.get('tracks').filter((tr) => !tr.isDemo);
-    const skipInst = isSwitchOn(batchSkipInstEl, true);
-    if (mode === 'embed') {
-      return all.filter((tr) =>
-        (tr.format || '').toUpperCase() === 'MP3' &&
-        (tr.lyricFormat === 'synced' || tr.lyricFormat === 'enhanced') &&
-        tr.lyricSource !== 'embedded-sylt' &&
-        tr.lyricSource !== 'embedded-uslt'
-      );
-    }
-    return all.filter((tr) => !tr.lyricFormat && (!skipInst || !tr.isInstrumental));
-  };
-
-  const refreshBatchEligible = () => {
-    if (batchRunning) return;
-    const list = getBatchEligible(batchMode);
-    if (batchSourceField) batchSourceField.hidden = batchMode !== 'fetch';
-    if (batchEligibleBadge) batchEligibleBadge.textContent = String(list.length);
-    if (batchStatusEl) batchStatusEl.textContent = list.length ? t('batch.idle', { count: list.length }) : t('batch.empty');
-    if (batchStartBtn) { batchStartBtn.hidden = false; batchStartBtn.disabled = !list.length; }
-  };
-
-  const resetBatchUI = () => {
-    if (batchWelcomeEl) batchWelcomeEl.hidden = false;
-    if (batchProgressArea) batchProgressArea.hidden = true;
-    if (batchPctEl) batchPctEl.textContent = '0%';
-    if (batchFillEl) batchFillEl.style.width = '0%';
-    if (batchKpiOk) batchKpiOk.textContent = '0';
-    if (batchKpiInst) batchKpiInst.textContent = '0';
-    if (batchKpiSkip) batchKpiSkip.textContent = '0';
-    if (batchKpiFail) batchKpiFail.textContent = '0';
-    if (batchLogEl) batchLogEl.innerHTML = '';
-    if (batchPauseBtn) { batchPauseBtn.hidden = true; batchPauseBtn.textContent = t('batch.pause'); }
-    if (batchStopBtn) batchStopBtn.hidden = true;
-    refreshBatchEligible();
-  };
-
-  const appendBatchLog = (msg, kind = '') => {
-    if (!batchLogEl) return;
-    const row = document.createElement('div');
-    row.className = kind ? `batch-log-row ${kind}` : 'batch-log-row';
-    row.textContent = msg;
-    batchLogEl.appendChild(row);
-    batchLogEl.scrollTop = batchLogEl.scrollHeight;
-  };
-
-  // Closing the modal MUST NOT stop the running job — only Stop cancels it
-  const closeBatchModal = () => {
-    batchModal?.classList.remove('open');
-  };
-
-  document.querySelectorAll('[data-action="open-batch-lyrics"]').forEach((el) => {
-    el.addEventListener('click', () => {
-      if (!batchRunning) {
-        setSwitchState(batchLowDataEl, store.get('settings')?.lowDataMode !== false);
-        resetBatchUI();
-      }
-      batchModal?.classList.add('open');
-    });
-  });
-  document.querySelectorAll('[data-action="close-batch-lyrics"]').forEach((el) => {
-    el.addEventListener('click', closeBatchModal);
-  });
-  batchModal?.addEventListener('click', (e) => {
-    if (e.target === batchModal) closeBatchModal();
-  });
-  batchSkipInstEl?.addEventListener('click', () => {
-    setSwitchState(batchSkipInstEl, !isSwitchOn(batchSkipInstEl, true));
-    refreshBatchEligible();
-  });
-  batchLowDataEl?.addEventListener('click', () => {
-    setSwitchState(batchLowDataEl, !isSwitchOn(batchLowDataEl, true));
-  });
-  document.querySelectorAll('[data-batch-mode]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      if (batchRunning) return;
-      batchMode = btn.dataset.batchMode === 'embed' ? 'embed' : 'fetch';
-      const seg = btn.closest('.seg');
-      if (seg) seg.style.setProperty('--seg-idx', batchMode === 'embed' ? '1' : '0');
-      document.querySelectorAll('[data-batch-mode]').forEach((b) => b.classList.toggle('active', b === btn));
-      refreshBatchEligible();
-    });
-  });
-  batchPauseBtn?.addEventListener('click', () => {
-    if (!batchRunning) return;
-    batchPaused = !batchPaused;
-    batchPauseBtn.textContent = batchPaused ? t('batch.resume') : t('batch.pause');
-  });
-  batchStopBtn?.addEventListener('click', () => {
-    batchCancelled = true;
-    batchPaused = false;
-  });
-
-  // Resilient fetcher: exponential backoff retry + automatic cross-source fallback
-  const fetchLyricsResilient = async (trackId, primarySource, { lowData }) => {
-    const order = primarySource === 'netease'
-      ? ['netease', 'lrclib']
-      : (primarySource === 'lrclib' ? ['lrclib', 'netease'] : ['auto']);
-    let lastErr = null;
-    for (let sIdx = 0; sIdx < order.length; sIdx++) {
-      const targetSrc = order[sIdx];
-      for (let attempt = 0; attempt < 2; attempt++) {
-        if (batchCancelled) return false;
-        try {
-          const res = await fetchLyricsBySource(trackId, targetSrc, { silent: true });
-          if (res === true || res === 'instrumental') return res;
-          break; // definitive miss on this source — fall through to fallback source
-        } catch (err) {
-          lastErr = err;
-          if (attempt === 0) {
-            const backoff = (lowData ? 1100 : 650) + Math.floor(Math.random() * 350);
-            await new Promise((r) => setTimeout(r, backoff));
-          }
-        }
-      }
-    }
-    if (lastErr) throw lastErr;
-    return false;
-  };
-
-  batchStartBtn?.addEventListener('click', async () => {
-    if (batchRunning) return;
-    const queue = getBatchEligible(batchMode);
-    if (!queue.length) return;
-    const src = batchSourceSel?.value || 'auto';
-    const lowData = isSwitchOn(batchLowDataEl, false) || Boolean(store.get('settings')?.lowDataMode);
-
-    batchRunning = true;
-    batchPaused = false;
-    batchCancelled = false;
-    if (batchWelcomeEl) batchWelcomeEl.hidden = true;
-    if (batchProgressArea) batchProgressArea.hidden = false;
-    if (batchStartBtn) batchStartBtn.hidden = true;
-    if (batchPauseBtn) { batchPauseBtn.hidden = false; batchPauseBtn.textContent = t('batch.pause'); }
-    if (batchStopBtn) batchStopBtn.hidden = false;
-    if (batchLogEl) batchLogEl.innerHTML = '';
-    if (batchKpiOk) batchKpiOk.textContent = '0';
-    if (batchKpiInst) batchKpiInst.textContent = '0';
-    if (batchKpiSkip) batchKpiSkip.textContent = '0';
-    if (batchKpiFail) batchKpiFail.textContent = '0';
-    syncSidebarBatch(0, true);
-
-    let ok = 0; let inst = 0; let skip = 0; let fail = 0; let done = 0;
-    let consecutiveFails = 0;
-    for (const tr of queue) {
-      while (batchPaused && !batchCancelled) {
-        if (batchStatusEl) batchStatusEl.textContent = t('batch.paused', { done, total: queue.length });
-        await new Promise((r) => setTimeout(r, 150));
-      }
-      if (batchCancelled) break;
-      if (batchStatusEl) batchStatusEl.textContent = t('batch.running', { done: done + 1, total: queue.length });
-      try {
-        if (batchMode === 'fetch') {
-          const res = await fetchLyricsResilient(tr.id, src, { lowData });
-          consecutiveFails = 0;
-          if (res === true) { ok++; appendBatchLog(`✓ ${tr.title}`, 'ok'); }
-          else if (res === 'instrumental') { inst++; appendBatchLog(`♪ ${tr.title}`, 'inst'); }
-          else { skip++; appendBatchLog(`– ${tr.title}`, 'skip'); }
-          const pace = lowData ? 520 : 180;
-          if (!batchCancelled) await new Promise((r) => setTimeout(r, pace));
-        } else {
-          const rec = await db.getLyrics(tr.id);
-          if (!rec?.raw) { skip++; appendBatchLog(`– ${tr.title}`, 'skip'); }
-          else {
-            const parsed = parseLyrics(rec.raw, rec.source);
-            const lrc = serializeToLrc(parsed.lines, { title: tr.title, artist: tr.artist, album: tr.album });
-            const embedLang = store.get('settings')?.lang === 'fa' ? 'fas' : 'eng';
-            await embedLyricsIntoTrackFile(tr, lrc, parsed.lines, embedLang, memoryBlobs, {});
-            ok++; appendBatchLog(`✓ ${tr.title}`, 'ok');
-          }
-        }
-      } catch {
-        fail++; consecutiveFails++;
-        appendBatchLog(`✕ ${tr.title}`, 'fail');
-        // Adaptive cooldown on repeated rate limits / transient failures
-        const cooldown = Math.min(4000, 700 * consecutiveFails);
-        if (!batchCancelled) await new Promise((r) => setTimeout(r, cooldown));
-      }
-      done++;
-      const pct = Math.round((done / queue.length) * 100);
-      if (batchPctEl) batchPctEl.textContent = `${pct}%`;
-      if (batchFillEl) batchFillEl.style.width = `${pct}%`;
-      if (batchKpiOk) batchKpiOk.textContent = String(ok);
-      if (batchKpiInst) batchKpiInst.textContent = String(inst);
-      if (batchKpiSkip) batchKpiSkip.textContent = String(skip);
-      if (batchKpiFail) batchKpiFail.textContent = String(fail);
-      syncSidebarBatch(pct, true);
-    }
-
-    batchRunning = false;
-    syncSidebarBatch(0, false);
-    if (batchStartBtn) { batchStartBtn.hidden = false; batchStartBtn.disabled = false; }
-    if (batchPauseBtn) batchPauseBtn.hidden = true;
-    if (batchStopBtn) batchStopBtn.hidden = true;
-    if (batchStatusEl) {
-      batchStatusEl.textContent = batchCancelled
-        ? t('batch.cancelled', { done, total: queue.length, ok })
-        : t('batch.done', { ok, inst, skip, fail });
-    }
-  });
+  // Batch Lyrics modal (self-contained module)
+  initBatchLyricsModal({ memoryBlobs, fetchLyricsBySource });
 
   document.querySelectorAll('[data-action="import-files"]').forEach((el) => {
     el.addEventListener('click', () => fileInput?.click());
@@ -1180,10 +970,20 @@ async function boot() {
     }
   });
 
-  // Sort select & List/Collage view mode toggle
+  // Sort selects (Songs / Albums / Artists) & List/Collage view mode toggle
   const sortSelect = document.getElementById('songs-sort-select');
   sortSelect?.addEventListener('change', (e) => {
     store.set('sortBy', e.target.value);
+  });
+  const albumsSortSelect = document.getElementById('albums-sort-select');
+  albumsSortSelect?.addEventListener('change', (e) => {
+    store.set('albumsSortBy', e.target.value);
+    renderViews();
+  });
+  const artistsSortSelect = document.getElementById('artists-sort-select');
+  artistsSortSelect?.addEventListener('change', (e) => {
+    store.set('artistsSortBy', e.target.value);
+    renderViews();
   });
   document.querySelectorAll('[data-songs-vm]').forEach((btn) => {
     btn.addEventListener('click', () => {
@@ -1194,12 +994,65 @@ async function boot() {
     });
   });
 
+  // Treemap Zoom In / Zoom Out (responsive column count control)
+  const getTmBounds = () => {
+    const w = window.innerWidth;
+    if (w <= 820) return { base: 1, min: 1, max: 3 };
+    if (w <= 1120) return { base: 2, min: 1, max: 4 };
+    if (w >= 1440) return { base: 4, min: 2, max: 6 };
+    return { base: 3, min: 2, max: 6 };
+  };
+  const applyTmZoom = (animate = false) => {
+    const { base, min, max } = getTmBounds();
+    const rawCols = store.get('settings').treemapCols;
+    const cols = Math.max(min, Math.min(max, Number.isFinite(rawCols) ? rawCols : base));
+    const grid = document.querySelector('#view-songs-body .tm-spiral-stack');
+    if (grid) {
+      grid.style.setProperty('--tm-cols', String(cols));
+      grid.classList.toggle('tm-dense', cols >= (window.innerWidth <= 820 ? 2 : 5));
+      if (animate) {
+        grid.classList.remove('is-tab-morphing');
+        void grid.offsetWidth;
+        grid.classList.add('is-tab-morphing');
+      }
+    }
+    const label = document.getElementById('tm-zoom-label');
+    if (label) label.textContent = String(cols);
+    const outBtn = document.getElementById('tm-zoom-out');
+    const inBtn = document.getElementById('tm-zoom-in');
+    if (outBtn) outBtn.disabled = cols >= max;
+    if (inBtn) inBtn.disabled = cols <= min;
+    return { cols, min, max };
+  };
+  window.applyTmZoom = applyTmZoom;
+  document.getElementById('tm-zoom-in')?.addEventListener('click', () => {
+    const { cols, min } = applyTmZoom(false);
+    const next = Math.max(min, cols - 1);
+    if (next !== cols) {
+      store.updateSettings({ treemapCols: next }, { silent: true });
+      applyTmZoom(true);
+    }
+  });
+  document.getElementById('tm-zoom-out')?.addEventListener('click', () => {
+    const { cols, max } = applyTmZoom(false);
+    const next = Math.min(max, cols + 1);
+    if (next !== cols) {
+      store.updateSettings({ treemapCols: next }, { silent: true });
+      applyTmZoom(true);
+    }
+  });
+  window.addEventListener('resize', debounce(() => {
+    if (store.get('view') === 'songs' && store.get('settings').songsViewMode === 'treemap') {
+      applyTmZoom(false);
+    }
+  }, 120));
+
   // Search input
   const searchInput = document.getElementById('search-input');
   searchInput?.addEventListener('input', debounce((e) => {
     store.set('searchQuery', e.target.value);
     if (store.get('view') === 'home' && e.target.value.trim()) {
-      setView('songs');
+      router.navigate('#/songs', { replace: true });
     }
   }, 140));
 
@@ -1229,35 +1082,24 @@ async function boot() {
     }
   });
 
-  // Audio playback events -> store
+  // Audio playback events -> store + stats engine
   bus.on('audio:play', () => {
     store.set('isPlaying', true);
-    if (!activePlayStartTime) activePlayStartTime = Date.now();
   });
   bus.on('audio:pause', () => {
     store.set('isPlaying', false);
-    if (activePlayStartTime) {
-      activePlayElapsedSec += Math.max(0, (Date.now() - activePlayStartTime) / 1000);
-      activePlayStartTime = 0;
-    }
   });
   bus.on('audio:error', () => {
     store.set('isPlaying', false);
-    activePlayStartTime = 0;
+    stats.finishSession('skip');
     showToast(t('toasts.audioError') || 'خطا در پخش یا رمزگشایی فایل صوتی');
   });
   bus.on('audio:ended', () => {
-    if (activePlayTrackId && activePlayStartTime) {
-      activePlayElapsedSec += Math.max(0, (Date.now() - activePlayStartTime) / 1000);
-      activePlayStartTime = 0;
-      if (!activePlayCounted && activePlayElapsedSec >= 3) {
-        activePlayCounted = true;
-        recordPlayCount(activePlayTrackId, activePlayElapsedSec);
-      }
-    }
+    stats.finishSession('ended');
     nextTrack(true);
   });
   bus.on('audio:loaded', ({ duration }) => {
+    stats.updateDuration(duration);
     const curId = store.get('currentTrackId');
     if (!curId || !Number.isFinite(duration) || duration <= 0) return;
     const tracks = store.get('tracks');
@@ -1389,13 +1231,31 @@ async function boot() {
   window.addEventListener('resize', closeCtxMenu);
   window.addEventListener('blur', closeCtxMenu);
 
-  // Keyboard shortcuts
+  // Normalized, browser-conflict-safe keyboard shortcuts (layout-independent via e.code)
+  const toggleSidePanel = (targetPanel) => {
+    const ws = document.querySelector('.workspace');
+    if (!ws) return;
+    const cur = store.get('panel');
+    if (cur === targetPanel && ws.classList.contains('panel-open')) {
+      ws.classList.remove('panel-open');
+      store.set('panel', null);
+    } else {
+      store.set('panel', targetPanel);
+      ws.classList.add('panel-open');
+    }
+  };
+
   document.addEventListener('keydown', (e) => {
-    const tag = (e.target.tagName || '').toLowerCase();
-    const isTyping = tag === 'input' || tag === 'textarea' || tag === 'select';
+    if (e.isComposing) return;
+    const target = e.target;
+    const tag = (target?.tagName || '').toLowerCase();
+    const isTyping = tag === 'input' || tag === 'textarea' || tag === 'select'
+      || Boolean(target?.isContentEditable)
+      || target?.getAttribute?.('role') === 'textbox';
 
     if (e.key === 'Escape') {
       if (ctxMenu?.classList.contains('open')) { closeCtxMenu(); return; }
+      if (sidebarEl?.classList.contains('open-mobile')) { closeMobileSidebar(); return; }
       if (lyricsStudio.isOpen()) { lyricsStudio.close(); return; }
       if (audioLab.isOpen()) { audioLab.close(); return; }
       if (nowPlaying.isOpen()) { nowPlaying.close(); return; }
@@ -1408,6 +1268,8 @@ async function boot() {
       return;
     }
 
+    // Never intercept browser/OS modifier shortcuts (Ctrl/Cmd/Alt) or typing contexts
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
     if (
       isTyping ||
       lyricsStudio.isOpen() ||
@@ -1416,19 +1278,133 @@ async function boot() {
       batchModal?.classList.contains('open')
     ) return;
 
-    if (e.code === 'Space') {
+    const code = e.code;
+    const shift = e.shiftKey;
+
+    // Play / Pause
+    if (code === 'Space' || (code === 'KeyK' && !shift)) {
       e.preventDefault();
       togglePlay();
-    } else if (e.code === 'KeyB' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      return;
+    }
+
+    // Seek ±5s (Arrows) / ±10s (J/L) and Previous/Next track (Shift+Arrows or P/N)
+    if (code === 'ArrowRight') {
+      e.preventDefault();
+      if (shift) nextTrack(false);
+      else audioEngine.seek((store.get('currentTime') || 0) + 5);
+      return;
+    }
+    if (code === 'ArrowLeft') {
+      e.preventDefault();
+      if (shift) prevTrack();
+      else audioEngine.seek((store.get('currentTime') || 0) - 5);
+      return;
+    }
+    if (code === 'KeyL' && !shift) {
+      e.preventDefault();
+      audioEngine.seek((store.get('currentTime') || 0) + 10);
+      return;
+    }
+    if (code === 'KeyJ' && !shift) {
+      e.preventDefault();
+      audioEngine.seek((store.get('currentTime') || 0) - 10);
+      return;
+    }
+    if (code === 'KeyN' && !shift) {
+      e.preventDefault();
+      nextTrack(false);
+      return;
+    }
+    if (code === 'KeyP' && !shift) {
+      e.preventDefault();
+      prevTrack();
+      return;
+    }
+
+    // Volume ±5% (ArrowUp / ArrowDown) & Mute (M)
+    if (code === 'ArrowUp') {
+      e.preventDefault();
+      const v = Math.min(1, Number((store.get('volume') ?? 0.82) + 0.05).toFixed(2));
+      store.set('volume', v);
+      if (store.get('muted')) {
+        store.set('muted', false);
+        audioEngine.setMuted(false);
+      }
+      audioEngine.setVolume(v);
+      return;
+    }
+    if (code === 'ArrowDown') {
+      e.preventDefault();
+      const v = Math.max(0, Number((store.get('volume') ?? 0.82) - 0.05).toFixed(2));
+      store.set('volume', v);
+      audioEngine.setVolume(v);
+      return;
+    }
+    if (code === 'KeyM' && !shift) {
+      e.preventDefault();
+      const nextMuted = !store.get('muted');
+      store.set('muted', nextMuted);
+      audioEngine.setMuted(nextMuted);
+      return;
+    }
+
+    // Playback modes & current track favorite
+    if (code === 'KeyS' && !shift) {
+      e.preventDefault();
+      toggleShuffle();
+      return;
+    }
+    if (code === 'KeyR' && !shift) {
+      e.preventDefault();
+      cycleRepeat();
+      return;
+    }
+    if ((code === 'KeyF' || code === 'KeyH') && !shift) {
+      const id = store.get('currentTrackId');
+      if (id) {
+        e.preventDefault();
+        toggleFavorite(id);
+      }
+      return;
+    }
+
+    // Panels, Sidebar, Now Playing & Help
+    if (code === 'KeyB' && !shift) {
       e.preventDefault();
       toggleSidebar();
-    } else if (e.key === '?' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      return;
+    }
+    if (code === 'KeyQ' && !shift) {
+      e.preventDefault();
+      toggleSidePanel('queue');
+      return;
+    }
+    if (code === 'KeyY' && !shift) {
+      e.preventDefault();
+      toggleSidePanel('lyrics');
+      return;
+    }
+    if (code === 'KeyO' && !shift) {
+      e.preventDefault();
+      if (nowPlaying.isOpen()) nowPlaying.close();
+      else if (store.get('currentTrackId')) nowPlaying.open();
+      return;
+    }
+    if (e.key === '?' || (code === 'Slash' && shift)) {
       e.preventDefault();
       showShortcutsSheet();
-    } else if (e.key === 'ArrowRight') {
-      audioEngine.seek((store.get('currentTime') || 0) + 5);
-    } else if (e.key === 'ArrowLeft') {
-      audioEngine.seek((store.get('currentTime') || 0) - 5);
+      return;
+    }
+
+    // Jump to 0%..90% of track with Digit0..Digit9
+    if (!shift && /^Digit[0-9]$/.test(code)) {
+      const dur = store.get('duration') || audioEngine.audio.duration || 0;
+      if (dur > 0) {
+        e.preventDefault();
+        const digit = Number(code.slice(5));
+        audioEngine.seek((dur * digit) / 10);
+      }
     }
   });
 
@@ -1453,6 +1429,10 @@ async function boot() {
   store.set('recentIds', safeRecents);
   store.set('playlists', playlists || []);
   store.set('tracks', safeTracks);
+
+  // Session-based stats engine (v2): loads playSessions + daily rollups,
+  // migrates the legacy playHistory once, keeps playCounts compatible.
+  await stats.init();
 
   // Restore exact queue order (keeping valid tracks & appending any newly added ones)
   let restoredQueue = [];
@@ -1541,20 +1521,11 @@ async function boot() {
       repeat: store.get('repeat') || 'off'
     }).catch(() => {});
   };
-  bus.on('audio:timeupdate', () => {
-    const now = Date.now();
-    // Standard play count threshold: count once after 10s (or 50% of short track)
-    if (activePlayTrackId && !activePlayCounted && activePlayStartTime) {
-      const elapsed = activePlayElapsedSec + Math.max(0, (now - activePlayStartTime) / 1000);
-      const dur = store.get('duration') || 0;
-      const threshold = dur > 0 ? Math.min(10, dur * 0.5) : 10;
-      if (elapsed >= threshold) {
-        activePlayCounted = true;
-        recordPlayCount(activePlayTrackId, elapsed);
-      }
-    }
-    if (now - lastSavedPosMs > 2000) {
-      lastSavedPosMs = now;
+  bus.on('audio:timeupdate', ({ currentTime }) => {
+    // Real listening time: audio.currentTime deltas (seeks & pauses excluded)
+    stats.tickAudioTime(Number(currentTime) || 0);
+    if (Date.now() - lastSavedPosMs > 2000) {
+      lastSavedPosMs = Date.now();
       persistPlaybackState();
     }
   });
@@ -1564,10 +1535,16 @@ async function boot() {
   bus.on('state:muted', persistPlaybackState);
   bus.on('state:shuffle', persistPlaybackState);
   bus.on('state:repeat', persistPlaybackState);
-  window.addEventListener('beforeunload', persistPlaybackState);
+  window.addEventListener('beforeunload', () => {
+    persistPlaybackState();
+    stats.finishSession('unload');
+  });
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') persistPlaybackState();
   });
+
+  // Hash router — every view, album, artist & playlist is addressable now.
+  router.init(applyRoute);
 
   renderViews();
 
@@ -1578,3 +1555,12 @@ async function boot() {
 }
 
 document.addEventListener('DOMContentLoaded', boot);
+
+/* ── Pinch-zoom is always off ──
+   viewport meta (user-scalable=no / maximum-scale=1) covers Chrome & Android,
+   but iOS Safari ignores it for pinch gestures — the gesture* events are the
+   only reliable switch there. Double-tap zoom is killed by
+   `touch-action: pan-x pan-y` on <html> (base.css). */
+['gesturestart', 'gesturechange', 'gestureend'].forEach((type) => {
+  document.addEventListener(type, (e) => e.preventDefault(), { passive: false });
+});

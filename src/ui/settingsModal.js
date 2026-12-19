@@ -1,4 +1,5 @@
 import { store } from '../core/store.js';
+import { bus } from '../core/eventBus.js';
 import { setLocale, setPersianDigits, t } from '../i18n/index.js';
 import { audioEngine } from '../audio/engine.js';
 import { db } from '../storage/db.js';
@@ -264,6 +265,25 @@ export function initSettingsModal() {
     normSw.setAttribute('aria-checked', String(next));
   });
 
+  // Play-counting mode (session-based scrobble threshold)
+  const pcmSeg = document.getElementById('set-pcm');
+  const syncPcmSeg = () => {
+    if (!pcmSeg) return;
+    const cur = store.get('settings').playCountMode || 'standard';
+    pcmSeg.querySelectorAll('[data-pcm]').forEach((b) => {
+      const active = b.dataset.pcm === cur;
+      b.classList.toggle('active', active);
+      b.setAttribute('aria-pressed', String(active));
+    });
+  };
+  syncPcmSeg();
+  pcmSeg?.addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-pcm]');
+    if (!btn || btn.classList.contains('active')) return;
+    store.updateSettings({ playCountMode: btn.dataset.pcm });
+    syncPcmSeg();
+  });
+
   autoLrclibSw?.addEventListener('click', () => {
     const next = !(store.get('settings').autoFetchLrclib !== false);
     store.updateSettings({ autoFetchLrclib: next });
@@ -330,7 +350,23 @@ export function initSettingsModal() {
   // ── Visualizer & Empty Cover Preview Cards ──
   const coverGrid = document.getElementById('set-empty-cover-grid');
   const vizGrid = document.getElementById('set-viz-grid');
+  const vizIntSlider = document.getElementById('set-viz-intensity');
+  const vizIntVal = document.getElementById('set-viz-intensity-val');
+  const vizCoverColorSw = document.getElementById('set-viz-cover-color');
   const splitArtistsSw = document.getElementById('set-split-artists');
+  const crossfadeSlider = document.getElementById('set-crossfade');
+  const crossfadeVal = document.getElementById('set-crossfade-val');
+  const progAnalyzeSw = document.getElementById('set-prog-analyze');
+  const analyzerStatus = document.getElementById('set-analyzer-status');
+
+  const updateAnalyzerStatus = () => {
+    if (!analyzerStatus) return;
+    const total = (store.get('tracks') || []).length;
+    const st = audioEngine.getAnalyzerStats ? audioEngine.getAnalyzerStats() : { analyzed: 0, queued: 0, running: false };
+    const statusTxt = st.running ? `در حال تحلیل (${st.analyzed}/${total})` : `${st.analyzed} از ${total} آهنگ تحلیل شده`;
+    analyzerStatus.textContent = st.queued > 0 ? `${statusTxt} • ${st.queued} در صف` : statusTxt;
+  };
+
   const syncPreviewCards = () => {
     const s = store.get('settings');
     const coverStyle = (s.emptyCoverStyle === 'monogram' ? 'od' : (s.emptyCoverStyle || 'aurora'));
@@ -340,8 +376,30 @@ export function initSettingsModal() {
     vizGrid?.querySelectorAll('[data-viz-style]').forEach((btn) => {
       btn.classList.toggle('active', btn.dataset.vizStyle === (s.visualizerStyle || 'halo'));
     });
+    const pct = Math.round((Number.isFinite(s.visualizerIntensity) ? s.visualizerIntensity : 1) * 100);
+    if (vizIntSlider) vizIntSlider.value = String(pct);
+    if (vizIntVal) vizIntVal.textContent = `${pct}%`;
+    if (vizCoverColorSw) vizCoverColorSw.setAttribute('aria-checked', String(s.visualizerCoverColor !== false));
     if (splitArtistsSw) splitArtistsSw.setAttribute('aria-checked', String(s.splitArtists !== false));
+    const cf = Math.max(0, Math.min(12, Number(s.crossfade) || 0));
+    if (crossfadeSlider) crossfadeSlider.value = String(cf);
+    if (crossfadeVal) crossfadeVal.textContent = cf === 0 ? 'Off' : `${cf}s`;
+    if (progAnalyzeSw) progAnalyzeSw.setAttribute('aria-checked', String(s.progressiveAnalyze !== false));
+    updateAnalyzerStatus();
   };
+  bus.on('analyzer:updated', updateAnalyzerStatus);
+  crossfadeSlider?.addEventListener('input', () => {
+    const cf = Math.max(0, Math.min(12, Number(crossfadeSlider.value) || 0));
+    if (crossfadeVal) crossfadeVal.textContent = cf === 0 ? 'Off' : `${cf}s`;
+    store.updateSettings({ crossfade: cf }, { silent: true });
+  });
+  progAnalyzeSw?.addEventListener('click', () => {
+    const next = !(store.get('settings').progressiveAnalyze !== false);
+    store.updateSettings({ progressiveAnalyze: next }, { silent: true });
+    audioEngine.setAnalyzerEnabled?.(next);
+    progAnalyzeSw.setAttribute('aria-checked', String(next));
+    updateAnalyzerStatus();
+  });
   coverGrid?.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-cover-style]');
     if (!btn) return;
@@ -354,6 +412,16 @@ export function initSettingsModal() {
     if (!btn) return;
     store.updateSettings({ visualizerStyle: btn.dataset.vizStyle });
     syncPreviewCards();
+  });
+  vizIntSlider?.addEventListener('input', () => {
+    const pct = Math.max(50, Math.min(200, Number(vizIntSlider.value) || 100));
+    if (vizIntVal) vizIntVal.textContent = `${pct}%`;
+    store.updateSettings({ visualizerIntensity: pct / 100 }, { silent: true });
+  });
+  vizCoverColorSw?.addEventListener('click', () => {
+    const next = !(store.get('settings').visualizerCoverColor !== false);
+    store.updateSettings({ visualizerCoverColor: next }, { silent: true });
+    vizCoverColorSw.setAttribute('aria-checked', String(next));
   });
   splitArtistsSw?.addEventListener('click', () => {
     const next = !(store.get('settings').splitArtists !== false);

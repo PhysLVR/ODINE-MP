@@ -2,7 +2,7 @@
 <html lang="fa" dir="rtl" data-theme="dark" data-accent="indigo" data-lyric-size="medium" data-motion="full">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
   <meta name="color-scheme" content="dark light">
   <meta name="theme-color" content="#141419">
   <meta name="description" content="ODINE — Minimal, high-precision client-side PWA music player with embedded synced lyrics and modular Web Audio DSP.">
@@ -117,6 +117,7 @@
   <link rel="stylesheet" href="./styles/layout.css">
   <link rel="stylesheet" href="./styles/components.css">
   <link rel="stylesheet" href="./styles/views.css">
+  <link rel="stylesheet" href="./styles/pages.css">
   <link rel="stylesheet" href="./styles/miniPlayer.css">
 </head>
 <body>
@@ -207,6 +208,9 @@
   <symbol id="i-chart" viewBox="0 0 24 24"><path d="M4 20h16"/><rect x="6" y="11" width="3" height="6" rx="1"/><rect x="10.5" y="7" width="3" height="10" rx="1"/><rect x="15" y="4" width="3" height="13" rx="1"/></symbol>
   <symbol id="i-layers" viewBox="0 0 24 24"><path d="M12 3l9 5-9 5-9-5 9-5z"/><path d="M3 13l9 5 9-5"/><path d="M3 17l9 5 9-5"/></symbol>
   <symbol id="i-panel-left" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M9 3v18"/></symbol>
+  <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/></symbol>
+  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+  <symbol id="i-flame" viewBox="0 0 24 24"><path d="M12 2s4 4.5 4 8a4 4 0 0 1-8 0c0-1.2.5-2.4 1-3.2C9.5 8.4 9 9.6 9 10.5A5.5 5.5 0 1 0 19.5 12c0-4-4.5-7-7.5-10z"/><path d="M12 22a5.5 5.5 0 0 0 5.5-5.5c0-2-1-3.8-2.5-5"/></symbol>
 </svg>
 
 <!-- Hidden File Pickers -->
@@ -245,6 +249,7 @@
       <button class="nav-link" type="button" data-view="artists" aria-pressed="false" data-i18n="nav.artists">هنرمندان</button>
       <button class="nav-link" type="button" data-view="playlists" aria-pressed="false" data-i18n="nav.playlists">لیست‌های پخش</button>
       <button class="nav-link" type="button" data-view="favorites" aria-pressed="false" data-i18n="nav.favorites">موردعلاقه‌ها</button>
+      <button class="nav-link" type="button" data-view="stats" aria-pressed="false" data-i18n="nav.stats">آمارها</button>
     </nav>
 
     <div class="topnav-actions">
@@ -393,7 +398,7 @@
                 <svg class="icon i-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="10" height="11" rx="1.5"/><rect x="15" y="3" width="6" height="6" rx="1.5"/><rect x="15" y="11" width="6" height="10" rx="1.5"/><rect x="3" y="16" width="10" height="5" rx="1.5"/></svg>
               </button>
             </div>
-            <span class="select-wrap">
+            <span class="select-wrap" id="songs-sort-wrap">
               <select class="select" id="songs-sort-select" aria-label="Sort">
                 <option value="title" data-i18n="views.sortTitle">عنوان</option>
                 <option value="artist" data-i18n="views.sortArtist">هنرمند</option>
@@ -403,6 +408,15 @@
               </select>
               <svg class="icon" aria-hidden="true"><use href="#i-chev-down"/></svg>
             </span>
+            <div class="tm-zoom-ctrl is-collapsed" id="tm-zoom-wrap" role="group" aria-label="Zoom" aria-hidden="true">
+              <button class="tm-zoom-btn" id="tm-zoom-out" type="button" title="Zoom out" aria-label="Zoom out">
+                <svg class="icon i-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              </button>
+              <span class="tm-zoom-val t-num" id="tm-zoom-label">3</span>
+              <button class="tm-zoom-btn" id="tm-zoom-in" type="button" title="Zoom in" aria-label="Zoom in">
+                <svg class="icon i-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+              </button>
+            </div>
             <button class="btn" type="button" data-action="shuffle-all">
               <svg class="icon" aria-hidden="true"><use href="#i-shuffle"/></svg>
               <span data-i18n="views.shuffleAll">پخش تصادفی</span>
@@ -419,8 +433,24 @@
             <h1 data-i18n="views.albums">آلبوم‌ها</h1>
             <p class="view-count t-num" id="albums-count"></p>
           </div>
+          <div class="view-actions">
+            <span class="select-wrap">
+              <select class="select" id="albums-sort-select" aria-label="Sort albums">
+                <option value="title" data-i18n="views.sortTitle">عنوان</option>
+                <option value="artist" data-i18n="views.sortArtist">هنرمند</option>
+                <option value="tracks">Tracks</option>
+                <option value="year">Year</option>
+              </select>
+              <svg class="icon" aria-hidden="true"><use href="#i-chev-down"/></svg>
+            </span>
+          </div>
         </header>
         <div id="view-albums-body"></div>
+      </section>
+
+      <!-- ALBUM DETAIL (routed: #/album/:key) -->
+      <section class="view view-detail" data-view="album">
+        <div id="view-album-body" class="view-detail-body"></div>
       </section>
 
       <!-- ARTISTS -->
@@ -430,8 +460,23 @@
             <h1 data-i18n="views.artists">هنرمندان</h1>
             <p class="view-count t-num" id="artists-count"></p>
           </div>
+          <div class="view-actions">
+            <span class="select-wrap">
+              <select class="select" id="artists-sort-select" aria-label="Sort artists">
+                <option value="name" data-i18n="views.sortTitle">عنوان</option>
+                <option value="tracks">Tracks</option>
+                <option value="plays" data-i18n="album.playsCol">پخش</option>
+              </select>
+              <svg class="icon" aria-hidden="true"><use href="#i-chev-down"/></svg>
+            </span>
+          </div>
         </header>
         <div id="view-artists-body"></div>
+      </section>
+
+      <!-- ARTIST DETAIL (routed: #/artist/:name) -->
+      <section class="view view-detail" data-view="artist">
+        <div id="view-artist-body" class="view-detail-body"></div>
       </section>
 
       <!-- PLAYLISTS -->
@@ -598,17 +643,17 @@
       <svg class="icon i-18" aria-hidden="true"><use href="#i-music"/></svg>
       <span data-i18n="nav.songs">آهنگ‌ها</span>
     </button>
-    <button class="mob-nav-btn" type="button" data-view="favorites">
-      <svg class="icon i-18" aria-hidden="true"><use href="#i-heart"/></svg>
-      <span data-i18n="nav.favorites">علاقه‌مندی</span>
+    <button class="mob-nav-btn" type="button" data-view="albums">
+      <svg class="icon i-18" aria-hidden="true"><use href="#i-disc"/></svg>
+      <span data-i18n="nav.albums">آلبوم‌ها</span>
     </button>
-    <button class="mob-nav-btn" type="button" data-action="toggle-panel" data-panel="lyrics">
-      <svg class="icon i-18" aria-hidden="true"><use href="#i-lyrics"/></svg>
-      <span data-i18n="panel.lyrics">لیریک</span>
+    <button class="mob-nav-btn" type="button" data-view="artists">
+      <svg class="icon i-18" aria-hidden="true"><use href="#i-user"/></svg>
+      <span data-i18n="nav.artists">هنرمندان</span>
     </button>
-    <button class="mob-nav-btn" type="button" data-action="toggle-panel" data-panel="queue">
-      <svg class="icon i-18" aria-hidden="true"><use href="#i-queue"/></svg>
-      <span data-i18n="panel.queue">صف پخش</span>
+    <button class="mob-nav-btn" type="button" data-view="stats">
+      <svg class="icon i-18" aria-hidden="true"><use href="#i-chart"/></svg>
+      <span data-i18n="nav.stats">آمارها</span>
     </button>
   </nav>
 </div>
@@ -616,16 +661,25 @@
 <!-- ══════════════════════════════════════════════════════════════
      FULL-SCREEN NOW PLAYING OVERLAY
      ══════════════════════════════════════════════════════════════ -->
-<div class="np" data-region="nowplaying" role="dialog" aria-modal="true" aria-label="Now Playing">
+<div class="np" data-region="nowplaying" data-np-tab="cover" role="dialog" aria-modal="true" aria-label="Now Playing">
   <div class="np-bg ph-1" id="np-bg" aria-hidden="true"></div>
 
   <header class="np-header">
-    <button class="icon-btn" type="button" data-action="close-nowplaying" data-i18n-aria="player.back" aria-label="Back">
+    <button class="icon-btn np-hdr-btn" type="button" data-action="close-nowplaying" data-i18n-aria="player.back" aria-label="Back">
       <svg class="icon i-20 icon-dir" aria-hidden="true"><use href="#i-chev-left"/></svg>
     </button>
+
     <span class="np-label" data-i18n="player.nowPlaying">در حال پخش</span>
-    <button class="icon-btn" type="button" data-action="open-lyrics-studio" data-i18n-aria="nav.lyricsStudio" aria-label="Lyrics Studio">
-      <svg class="icon i-16" aria-hidden="true"><use href="#i-lyrics"/></svg>
+
+    <!-- Mobile-only unified segmented switcher (Cover / Lyrics / Queue) -->
+    <div class="np-mob-tabs" role="tablist" aria-label="Now playing view">
+      <button class="np-mob-tab active" type="button" role="tab" aria-selected="true" data-np-tab-btn="cover" data-i18n="player.nowPlayingTab">پخش</button>
+      <button class="np-mob-tab" type="button" role="tab" aria-selected="false" data-np-tab-btn="lyrics" data-i18n="panel.lyrics">لیریک</button>
+      <button class="np-mob-tab" type="button" role="tab" aria-selected="false" data-np-tab-btn="queue" data-i18n="panel.queue">صف پخش</button>
+    </div>
+
+    <button class="icon-btn np-hdr-btn" type="button" data-action="open-lyrics-studio" data-i18n-aria="nav.lyricsStudio" aria-label="Lyrics Studio">
+      <svg class="icon i-18" aria-hidden="true"><use href="#i-lyrics"/></svg>
     </button>
   </header>
 
@@ -663,20 +717,20 @@
 
       <div class="np-controls">
         <button class="icon-btn js-shuffle" type="button" aria-pressed="false" aria-label="Shuffle">
-          <svg class="icon i-16" aria-hidden="true"><use href="#i-shuffle"/></svg>
+          <svg class="icon i-18" aria-hidden="true"><use href="#i-shuffle"/></svg>
         </button>
         <button class="icon-btn js-prev" type="button" aria-label="Previous">
-          <svg class="icon i-20 icon-dir" aria-hidden="true"><use href="#i-prev"/></svg>
+          <svg class="icon i-22 icon-dir" aria-hidden="true"><use href="#i-prev"/></svg>
         </button>
         <button class="js-play" type="button" aria-pressed="false" aria-label="Play">
           <svg class="icon i-play" aria-hidden="true"><use href="#i-play"/></svg>
           <svg class="icon i-pause" aria-hidden="true"><use href="#i-pause"/></svg>
         </button>
         <button class="icon-btn js-next" type="button" aria-label="Next">
-          <svg class="icon i-20 icon-dir" aria-hidden="true"><use href="#i-next"/></svg>
+          <svg class="icon i-22 icon-dir" aria-hidden="true"><use href="#i-next"/></svg>
         </button>
         <button class="icon-btn js-repeat" type="button" aria-pressed="false" data-mode="off" aria-label="Repeat">
-          <svg class="icon i-16" aria-hidden="true"><use href="#i-repeat"/></svg>
+          <svg class="icon i-18" aria-hidden="true"><use href="#i-repeat"/></svg>
           <span class="r-badge" aria-hidden="true">1</span>
         </button>
       </div>
@@ -684,32 +738,13 @@
       <div class="np-stage">
         <div class="np-lyrics" id="np-lyrics"></div>
 
-        <!-- Mobile-only album-focus controls sharing the exact same stage slot -->
-        <div class="np-focus-extras" aria-label="Quick controls">
-          <div class="np-focus-vol">
-            <button class="icon-btn js-mute" type="button" aria-label="Mute">
-              <svg class="icon i-16" aria-hidden="true"><use href="#i-volume"/></svg>
-            </button>
-            <input class="js-volume" type="range" min="0" max="100" value="82" aria-label="Volume">
+        <!-- Mobile-only inline Queue view living directly inside Now Playing -->
+        <div class="np-queue-pane" id="np-queue-pane" aria-label="Playback queue">
+          <div class="np-queue-head">
+            <span class="np-queue-info t-num" id="np-queue-foot-info"></span>
+            <button class="np-queue-clear" id="np-btn-clear-queue" type="button" data-i18n="panel.clearQueue">پاک کردن صف</button>
           </div>
-          <div class="np-focus-actions">
-            <button class="np-focus-btn" id="np-focus-fav" type="button" aria-pressed="false">
-              <svg class="icon i-18" aria-hidden="true"><use href="#i-heart"/></svg>
-              <span data-i18n="table.favorite">علاقه‌مندی</span>
-            </button>
-            <button class="np-focus-btn" type="button" data-action="open-audio-lab">
-              <svg class="icon i-18" aria-hidden="true"><use href="#i-sliders"/></svg>
-              <span id="np-focus-eq-lbl">EQ</span>
-            </button>
-            <button class="np-focus-btn" type="button" data-action="open-lyrics-studio">
-              <svg class="icon i-18" aria-hidden="true"><use href="#i-lyrics"/></svg>
-              <span id="np-focus-studio-lbl">استودیو</span>
-            </button>
-            <button class="np-focus-btn" id="np-focus-queue" type="button">
-              <svg class="icon i-18" aria-hidden="true"><use href="#i-queue"/></svg>
-              <span data-i18n="panel.queue">صف پخش</span>
-            </button>
-          </div>
+          <div class="np-queue-list" id="np-queue-list" role="list"></div>
         </div>
       </div>
     </div>
@@ -728,6 +763,11 @@
         <span id="np-lyrics-btn-lbl">لیریک</span>
       </button>
       <span class="np-dock-sep" aria-hidden="true"></span>
+      <button class="np-dock-btn" id="np-eq-btn" type="button" data-action="open-audio-lab" data-i18n-title="audioLab.title" title="Equalizer">
+        <svg class="icon i-16" aria-hidden="true"><use href="#i-sliders"/></svg>
+        <span data-i18n="player.focusEq">EQ</span>
+      </button>
+      <span class="np-dock-sep" aria-hidden="true"></span>
       <button class="np-dock-btn" id="np-translate-btn" type="button" data-action="translate-lyrics" aria-pressed="false" data-i18n-title="panel.translate" title="Auto-translate">
         <svg class="icon i-16" aria-hidden="true"><use href="#i-translate"/></svg>
         <span id="np-translate-lbl" data-i18n="panel.translatedBadge">ترجمه</span>
@@ -735,12 +775,12 @@
       <span class="np-dock-sep" aria-hidden="true"></span>
       <button class="np-dock-btn" id="np-embed-btn" type="button" data-action="embed-lyrics" data-i18n-title="panel.embedLyrics" title="Embed lyrics in track">
         <svg class="icon i-16" aria-hidden="true"><use href="#i-embed"/></svg>
-        <span id="np-embed-lbl" data-i18n="panel.embedLyrics">ثبت روی آهنگ</span>
+        <span id="np-embed-lbl" data-i18n="panel.embedLyrics">ثبت</span>
       </button>
       <span class="np-dock-sep" aria-hidden="true"></span>
       <button class="np-dock-btn" id="np-studio-btn" type="button" data-action="open-lyrics-studio" data-i18n-title="studio.title" title="Lyrics & Tag Studio">
-        <svg class="icon i-16" aria-hidden="true"><use href="#i-sliders"/></svg>
-        <span data-i18n="studio.dockBtn">Studio & Tags</span>
+        <svg class="icon i-16" aria-hidden="true"><use href="#i-music"/></svg>
+        <span data-i18n="player.focusStudio">استودیو</span>
       </button>
       <span class="np-dock-sep" aria-hidden="true"></span>
       <button class="np-dock-btn t-num" id="np-speed-btn" type="button" title="Playback speed">1×</button>
@@ -1149,12 +1189,53 @@
             </div>
           </div>
           <div class="set-row set-row-stack">
-            <span class="set-name" data-i18n="settings.visualizerStyle">Visualizer</span>
-            <div class="preview-card-grid" id="set-viz-grid" role="radiogroup" aria-label="Visualizer style">
-              <button class="preview-card" type="button" data-viz-style="halo"><span class="preview-thumb"><span class="pv-viz-halo"></span></span><span class="preview-card-lbl">Halo</span></button>
-              <button class="preview-card" type="button" data-viz-style="bars"><span class="preview-thumb"><span class="pv-viz-bars"><i></i><i></i><i></i><i></i><i></i></span></span><span class="preview-card-lbl">Spectrum</span></button>
-              <button class="preview-card" type="button" data-viz-style="rings"><span class="preview-thumb"><span class="pv-viz-rings"><i></i><i></i><i></i></span></span><span class="preview-card-lbl">Rings</span></button>
-              <button class="preview-card" type="button" data-viz-style="wave"><span class="preview-thumb"><span class="pv-viz-wave"><svg viewBox="0 0 40 24"><path d="M2 12 Q10 3 20 12 T38 12"/></svg></span></span><span class="preview-card-lbl">Waveform</span></button>
+            <div class="set-viz-head">
+              <span class="set-name" data-i18n="settings.visualizerStyle">Visualizer</span>
+              <span class="set-viz-int-val t-num" id="set-viz-intensity-val">100%</span>
+            </div>
+            <div class="set-viz-controls">
+              <label class="set-viz-slider-wrap" for="set-viz-intensity">
+                <span class="set-desc">Intensity</span>
+                <input class="set-viz-slider" id="set-viz-intensity" type="range" min="50" max="200" step="5" value="100" aria-label="Visualizer intensity">
+              </label>
+              <label class="set-viz-color-toggle" for="set-viz-cover-color">
+                <span class="set-desc">Cover color</span>
+                <button class="switch" id="set-viz-cover-color" type="button" role="switch" aria-checked="true" aria-label="Use cover art colors for visualizer"></button>
+              </label>
+            </div>
+            <div class="viz-preview-grid" id="set-viz-grid" role="radiogroup" aria-label="Visualizer style">
+              <button class="viz-pv-card" type="button" data-viz-style="halo">
+                <span class="viz-pv-stage"><span class="pv-viz-halo"></span></span>
+                <span class="viz-pv-lbl">Halo</span>
+              </button>
+              <button class="viz-pv-card" type="button" data-viz-style="bars">
+                <span class="viz-pv-stage"><span class="pv-viz-bars"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span></span>
+                <span class="viz-pv-lbl">Spectrum</span>
+              </button>
+              <button class="viz-pv-card" type="button" data-viz-style="rings">
+                <span class="viz-pv-stage"><span class="pv-viz-rings"><i></i><i></i><i></i><i></i></span></span>
+                <span class="viz-pv-lbl">Rings</span>
+              </button>
+              <button class="viz-pv-card" type="button" data-viz-style="wave">
+                <span class="viz-pv-stage"><span class="pv-viz-wave"><svg viewBox="0 0 64 28"><path d="M2 14 C10 3 18 25 26 14 S42 3 50 14 S58 22 62 14"/><path class="pv-wave-2" d="M2 14 C10 22 18 6 26 14 S42 22 50 14 S58 6 62 14"/></svg></span></span>
+                <span class="viz-pv-lbl">Waveform</span>
+              </button>
+              <button class="viz-pv-card" type="button" data-viz-style="orbit">
+                <span class="viz-pv-stage"><span class="pv-viz-orbit"><i></i><i class="o2"></i><b></b></span></span>
+                <span class="viz-pv-lbl">Orbit</span>
+              </button>
+              <button class="viz-pv-card" type="button" data-viz-style="prism">
+                <span class="viz-pv-stage"><span class="pv-viz-prism"><svg viewBox="0 0 44 36"><polygon points="22,2 40,18 22,34 4,18"/><polygon points="22,6 35,18 22,30 9,18"/><polygon points="22,10 30,18 22,26 14,18"/></svg></span></span>
+                <span class="viz-pv-lbl">Prism</span>
+              </button>
+              <button class="viz-pv-card" type="button" data-viz-style="pulse">
+                <span class="viz-pv-stage"><span class="pv-viz-pulse"><i></i><i></i><i></i><b></b></span></span>
+                <span class="viz-pv-lbl">Pulse</span>
+              </button>
+              <button class="viz-pv-card" type="button" data-viz-style="aurora">
+                <span class="viz-pv-stage"><span class="pv-viz-aurora"><i></i><i></i><i></i></span></span>
+                <span class="viz-pv-lbl">Aurora</span>
+              </button>
             </div>
           </div>
         </section>
@@ -1184,6 +1265,34 @@
           <div class="set-row">
             <span class="set-name" data-i18n="settings.normalize">نرمال‌سازی صدا</span>
             <button class="switch" id="set-normalize" type="button" role="switch" aria-checked="false"></button>
+          </div>
+          <div class="set-row set-row-stack">
+            <div class="set-viz-head">
+              <span class="set-name" data-i18n="settings.crossfade">کراس‌فید هوشمند</span>
+              <span class="set-viz-int-val t-num" id="set-crossfade-val">0s</span>
+            </div>
+            <label class="set-viz-slider-wrap" for="set-crossfade" style="width:100%;margin-top:4px;">
+              <span class="set-desc">0–12s</span>
+              <input class="set-viz-slider" id="set-crossfade" type="range" min="0" max="12" step="0.5" value="0" aria-label="Smart Crossfade duration">
+            </label>
+          </div>
+          <div class="set-row">
+            <div>
+              <span class="set-name">تحلیل تدریجی صدا (BPM &amp; انرژی)</span>
+              <p class="set-desc" id="set-analyzer-status">آماده برای تحلیل پس‌زمینه</p>
+            </div>
+            <button class="switch" id="set-prog-analyze" type="button" role="switch" aria-checked="true" aria-label="Progressive audio analysis"></button>
+          </div>
+          <div class="set-row">
+            <div>
+              <span class="set-name" data-i18n="settings.playCountMode">شمارش پخش‌ها</span>
+              <p class="set-desc" data-i18n="settings.playCountModeDesc">یک پخش فقط بر اساس زمان واقعی گوش‌دادن ثبت می‌شود</p>
+            </div>
+            <div class="pcm-seg" id="set-pcm" role="group" aria-label="Play counting mode">
+              <button type="button" data-pcm="strict" data-i18n="settings.pcmStrict" data-i18n-title="settings.pcmStrictTip" title="Strict">سخت‌گیرانه</button>
+              <button type="button" data-pcm="standard" data-i18n="settings.pcmStandard" data-i18n-title="settings.pcmStandardTip" title="Standard">استاندارد</button>
+              <button type="button" data-pcm="lenient" data-i18n="settings.pcmLenient" data-i18n-title="settings.pcmLenientTip" title="Lenient">آسان</button>
+            </div>
           </div>
           <div class="set-row">
             <div>

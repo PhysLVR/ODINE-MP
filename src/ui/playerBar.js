@@ -1,9 +1,10 @@
 import { store } from '../core/store.js';
 import { bus } from '../core/eventBus.js';
-import { formatTime, escapeHtml } from '../core/utils.js';
+import { formatTime, escapeHtml, splitArtistsList } from '../core/utils.js';
 import { sanitizeImageUrl } from './icons.js';
 import { t } from '../i18n/index.js';
 import { audioEngine } from '../audio/engine.js';
+import { router, albumKeyOf } from '../core/router.js';
 
 /**
  * ODINE — Bottom Player Bar + Interactive Seeking + MediaSession API
@@ -52,15 +53,64 @@ export function initPlayerBar(handlers) {
   attachSeekHandler(pbSeek);
   attachSeekHandler(document.getElementById('np-seek'));
 
-  // Clicking an artist name inside Now Playing closes Now Playing and opens their dedicated page
+  // Mobile gestures on minimized bottom player bar:
+  // Swipe UP → open Now Playing | Swipe LEFT/RIGHT → Next / Previous track
+  const playerBarEl = document.querySelector('.player-bar');
+  if (playerBarEl) {
+    let pbStartX = 0;
+    let pbStartY = 0;
+    let pbDx = 0;
+    let pbDy = 0;
+    let pbTracking = false;
+
+    playerBarEl.addEventListener('touchstart', (e) => {
+      if (e.target.closest('#pb-seek, .seek-bar, .pb-controls button')) return;
+      const t = e.touches?.[0];
+      if (!t) return;
+      pbStartX = t.clientX;
+      pbStartY = t.clientY;
+      pbDx = 0;
+      pbDy = 0;
+      pbTracking = true;
+    }, { passive: true });
+
+    playerBarEl.addEventListener('touchmove', (e) => {
+      if (!pbTracking) return;
+      const t = e.touches?.[0];
+      if (!t) return;
+      pbDx = t.clientX - pbStartX;
+      pbDy = t.clientY - pbStartY;
+    }, { passive: true });
+
+    playerBarEl.addEventListener('touchend', () => {
+      if (!pbTracking) return;
+      pbTracking = false;
+      if (pbDy < -44 && Math.abs(pbDy) > Math.abs(pbDx)) {
+        bus.emit('nowplaying:open-tab', 'cover');
+      } else if (Math.abs(pbDx) > 48 && Math.abs(pbDx) > Math.abs(pbDy)) {
+        if (pbDx < 0) {
+          handlers?.nextTrack?.();
+        } else {
+          handlers?.prevTrack?.();
+        }
+      }
+    }, { passive: true });
+    playerBarEl.addEventListener('touchcancel', () => { pbTracking = false; }, { passive: true });
+  }
+
+  // Clicking an artist name inside Now Playing closes it and opens their routed page
   document.getElementById('np-sub')?.addEventListener('click', (e) => {
-    const link = e.target.closest('[data-np-artist]');
-    if (!link) return;
-    const name = link.dataset.npArtist;
-    if (!name) return;
-    bus.emit('nowplaying:close');
-    store.set('activeArtistName', name);
-    handlers.setView('artists');
+    const artLink = e.target.closest('[data-np-artist]');
+    if (artLink?.dataset.npArtist) {
+      bus.emit('nowplaying:close');
+      router.navigate({ name: 'artist', params: { name: artLink.dataset.npArtist } });
+      return;
+    }
+    const albLink = e.target.closest('[data-np-album]');
+    if (albLink?.dataset.npAlbum) {
+      bus.emit('nowplaying:close');
+      router.navigate({ name: 'album', params: { key: albLink.dataset.npAlbum } });
+    }
   });
 
   // Sync play/pause buttons + OS MediaSession playbackState
@@ -149,14 +199,14 @@ export function initPlayerBar(handlers) {
     if (npSub) {
       if (track) {
         const splitEnabled = store.get('settings')?.splitArtists !== false;
-        const rawArtist = track.artist || 'Unknown';
-        const parts = splitEnabled
-          ? rawArtist.split(/\s*(?:\/|&|,|feat\.?|ft\.?|×)\s*/i).map((s) => s.trim()).filter(Boolean)
-          : [rawArtist];
+        const parts = splitArtistsList(track.artist || 'Unknown', splitEnabled);
         const artistHtml = parts
           .map((name) => `<span class="artist-link np-artist-link" data-np-artist="${escapeHtml(name)}">${escapeHtml(name)}</span>`)
           .join(', ');
-        npSub.innerHTML = `${artistHtml}${track.album ? ` · ${escapeHtml(track.album)}` : ''}`;
+        const albLink = track.album
+          ? ` · <span class="artist-link np-artist-link np-album-link" data-np-album="${escapeHtml(albumKeyOf(track))}">${escapeHtml(track.album)}</span>`
+          : '';
+        npSub.innerHTML = `${artistHtml}${albLink}`;
       } else {
         npSub.textContent = '';
       }

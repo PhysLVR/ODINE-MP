@@ -6,8 +6,8 @@ export class AudioAnalyser {
   /** @param {AudioContext} ctx */
   constructor(ctx) {
     this.node = ctx.createAnalyser();
-    this.node.fftSize = 256;
-    this.node.smoothingTimeConstant = 0.82;
+    this.node.fftSize = 512;
+    this.node.smoothingTimeConstant = 0.56;
     this.freqData = new Uint8Array(this.node.frequencyBinCount);
     this.timeData = new Uint8Array(this.node.frequencyBinCount);
   }

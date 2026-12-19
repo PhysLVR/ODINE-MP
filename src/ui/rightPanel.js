@@ -252,9 +252,15 @@ export function updateActiveLyricHighlight(container, activeIdx, instant = false
 }
 
 export function renderQueue() {
-  const host = document.getElementById('queue-list');
-  const foot = document.getElementById('queue-foot-info');
-  if (!host) return;
+  const hosts = [
+    document.getElementById('queue-list'),
+    document.getElementById('np-queue-list')
+  ].filter(Boolean);
+  const foots = [
+    document.getElementById('queue-foot-info'),
+    document.getElementById('np-queue-foot-info')
+  ].filter(Boolean);
+  if (!hosts.length) return;
 
   const queue = store.get('queue');
   const tracks = store.get('tracks');
@@ -272,8 +278,9 @@ export function renderQueue() {
     if (tr) items.push(tr);
   }
   if (!items.length) {
-    host.innerHTML = `<div class="lyric-empty"><p>${escapeHtml(t('panel.queueEmpty'))}</p></div>`;
-    if (foot) foot.textContent = num(0);
+    const emptyHtml = `<div class="lyric-empty"><p>${escapeHtml(t('panel.queueEmpty'))}</p></div>`;
+    hosts.forEach((h) => { h.innerHTML = emptyHtml; });
+    foots.forEach((f) => { f.textContent = num(0); });
     return;
   }
 
@@ -287,7 +294,7 @@ export function renderQueue() {
   const sliceEnd = Math.min(items.length, startIdx + MAX_VISIBLE);
   const visible = items.slice(startIdx, sliceEnd);
 
-  host.innerHTML = visible.map((tr, relIdx) => {
+  const html = visible.map((tr, relIdx) => {
     const idx = startIdx + relIdx;
     const isCur = tr.id === currentId;
     return `
@@ -307,28 +314,33 @@ export function renderQueue() {
     `;
   }).join('') + (items.length > MAX_VISIBLE ? `<div class="q-more-note">${escapeHtml(t('views.trackCount', { count: items.length }))} · ${sliceEnd - startIdx} shown</div>` : '');
 
-  if (foot) {
-    foot.textContent = `${t('views.trackCount', { count: items.length })} · ${formatTime(totalSec, useFa)}`;
-  }
+  hosts.forEach((h) => { h.innerHTML = html; });
+  const footText = `${t('views.trackCount', { count: items.length })} · ${formatTime(totalSec, useFa)}`;
+  foots.forEach((f) => { f.textContent = footText; });
 }
 
 export function patchQueueCurrent(currentId) {
-  const host = document.getElementById('queue-list');
-  if (!host) return;
-  const prev = host.querySelector('.q-row.q-current');
-  if (prev && prev.dataset.trackId !== currentId) {
-    prev.classList.remove('q-current');
-    prev.querySelector('.q-eq')?.remove();
-  }
-  if (!currentId) return;
-  const next = host.querySelector(`.q-row[data-track-id="${CSS.escape(currentId)}"]`);
-  if (next && !next.classList.contains('q-current')) {
-    next.classList.add('q-current');
-    const line = next.querySelector('.q-line');
-    if (line && !line.querySelector('.q-eq')) {
-      line.insertAdjacentHTML('afterbegin', icon('i-eq', 'i-14 q-eq'));
+  const hosts = [
+    document.getElementById('queue-list'),
+    document.getElementById('np-queue-list')
+  ].filter(Boolean);
+  if (!hosts.length) return;
+  hosts.forEach((host) => {
+    const prev = host.querySelector('.q-row.q-current');
+    if (prev && prev.dataset.trackId !== currentId) {
+      prev.classList.remove('q-current');
+      prev.querySelector('.q-eq')?.remove();
     }
-  }
+    if (!currentId) return;
+    const next = host.querySelector(`.q-row[data-track-id="${CSS.escape(currentId)}"]`);
+    if (next && !next.classList.contains('q-current')) {
+      next.classList.add('q-current');
+      const line = next.querySelector('.q-line');
+      if (line && !line.querySelector('.q-eq')) {
+        line.insertAdjacentHTML('afterbegin', icon('i-eq', 'i-14 q-eq'));
+      }
+    }
+  });
 }
 
 export function initRightPanel(handlers) {
@@ -350,6 +362,14 @@ export function initRightPanel(handlers) {
   };
 
   const togglePanel = (name) => {
+    // On mobile, lyrics & queue live directly inside Now Playing (no sidebar drawers)
+    if (window.matchMedia('(max-width: 820px)').matches) {
+      ws.classList.remove('panel-open');
+      store.set('panel', null);
+      syncPanelButtons();
+      bus.emit('nowplaying:open-tab', name === 'queue' ? 'queue' : 'lyrics');
+      return;
+    }
     const target = document.querySelector(`.panel-content[data-panel="${name}"]`);
     const opening = !(ws.classList.contains('panel-open') && target.classList.contains('active'));
     ws.classList.toggle('panel-open', opening);
@@ -396,9 +416,9 @@ export function initRightPanel(handlers) {
     });
   });
 
-  // Queue interactions (click to play + drag reorder)
-  const queueHost = document.getElementById('queue-list');
-  if (queueHost) {
+  // Queue interactions (click to play + drag reorder) — shared by desktop sidebar & mobile Now Playing
+  const bindQueueHost = (queueHost) => {
+    if (!queueHost) return;
     let dragIdx = -1;
     queueHost.addEventListener('click', (e) => {
       const row = e.target.closest('.q-row[data-track-id]');
@@ -431,15 +451,17 @@ export function initRightPanel(handlers) {
       q.splice(dropIdx, 0, moved);
       store.set('queue', q);
     });
-  }
+  };
+  bindQueueHost(document.getElementById('queue-list'));
+  bindQueueHost(document.getElementById('np-queue-list'));
 
-  const clearBtn = document.getElementById('btn-clear-queue');
-  if (clearBtn) {
+  [document.getElementById('btn-clear-queue'), document.getElementById('np-btn-clear-queue')].forEach((clearBtn) => {
+    if (!clearBtn) return;
     clearBtn.addEventListener('click', () => {
       const cur = store.get('currentTrackId');
       store.set('queue', cur ? [cur] : []);
     });
-  }
+  });
 
   const refreshLyrics = () => {
     const lyr = store.get('lyrics');

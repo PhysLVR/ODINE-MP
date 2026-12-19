@@ -1,4 +1,4 @@
-const CACHE_NAME = 'odine-shell-v1.8.2';
+const CACHE_NAME = 'odine-shell-v1';
 const IS_LOCAL_DEV = self.location.hostname === '127.0.0.1' || self.location.hostname === 'localhost';
 
 const APP_SHELL = [
@@ -18,11 +18,15 @@ const APP_SHELL = [
   './styles/layout.css',
   './styles/components.css',
   './styles/views.css',
+  './styles/pages.css',
   './styles/miniPlayer.css',
   './src/main.js',
   './src/core/eventBus.js',
   './src/core/store.js',
   './src/core/utils.js',
+  './src/core/router.js',
+  './src/core/stats.js',
+  './src/core/derived.js',
   './src/core/artistPhotos.js',
   './src/core/importer.js',
   './src/core/importWorker.js',
@@ -48,6 +52,9 @@ const APP_SHELL = [
   './src/ui/toast.js',
   './src/ui/wallpapers.js',
   './src/ui/renderer.js',
+  './src/ui/pages/statsPage.js',
+  './src/ui/pages/albumPage.js',
+  './src/ui/pages/artistPage.js',
   './src/ui/playerBar.js',
   './src/ui/rightPanel.js',
   './src/ui/customSelect.js',
@@ -55,7 +62,8 @@ const APP_SHELL = [
   './src/ui/miniPlayer.js',
   './src/ui/lyricsStudio.js',
   './src/ui/audioDrawer.js',
-  './src/ui/settingsModal.js'
+  './src/ui/settingsModal.js',
+  './src/ui/batchLyricsModal.js'
 ];
 
 self.addEventListener('install', (event) => {

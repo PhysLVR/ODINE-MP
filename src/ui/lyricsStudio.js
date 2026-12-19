@@ -140,6 +140,7 @@ export function initLyricsStudio(handlers) {
     const tRect = activeTab.getBoundingClientRect();
     if (wRect.width === 0 || tRect.width === 0) return;
     tabIndicator.style.width = `${tRect.width}px`;
+    tabIndicator.style.left = '0px';
     tabIndicator.style.transform = `translate3d(${tRect.left - wRect.left}px, 0, 0)`;
   };
 

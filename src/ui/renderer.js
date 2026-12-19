@@ -5,6 +5,12 @@ import { escapeHtml, formatTime, getInitials, normalizeText, splitArtistsList } 
 import { icon, renderArt } from './icons.js';
 import { getCachedArtistPhoto, fetchAndCacheArtistPhoto } from '../core/artistPhotos.js';
 import { songsToWeights, prepareItems, squarify, formatPlays } from '../core/treemapLayout.js';
+import { router, albumKeyOf } from '../core/router.js';
+import { ensureDerived, findAlbumByKey, findArtistByName } from '../core/derived.js';
+import { stats } from '../core/stats.js';
+import { renderStatsPage, bindStatsPageEvents, initStatsPage } from './pages/statsPage.js';
+import { renderAlbumPage, bindAlbumPageEvents } from './pages/albumPage.js';
+import { renderArtistPage, bindArtistPageEvents } from './pages/artistPage.js';
 
 /**
  * ODINE — High-Performance View Renderer
@@ -32,7 +38,7 @@ let carouselIndex = 0;
 let activeCategory = 'all';
 
 // Dirty-view tracking so we NEVER rebuild hidden views
-const ALL_VIEWS = ['home', 'songs', 'albums', 'artists', 'playlists', 'favorites', 'stats'];
+const ALL_VIEWS = ['home', 'songs', 'albums', 'album', 'artists', 'artist', 'playlists', 'favorites', 'stats'];
 const dirtyViews = new Set(ALL_VIEWS);
 
 // Progressive chunk state for Songs & Favorites tables
@@ -41,79 +47,7 @@ const tableChunks = {
   favorites: { tracks: [], rendered: 0, label: '' }
 };
 
-// Cached derived arrays invalidated only when tracks/query/sort/split change
-let lastTracksRef = null;
-let lastQuery = '';
-let lastSort = '';
-let lastSplit = true;
-let cachedFiltered = [];
-let cachedAlbums = [];
-let cachedArtists = [];
-
-function ensureDerived() {
-  const tracks = store.get('tracks');
-  const query = normalizeText(store.get('searchQuery'));
-  const settings = store.get('settings') || {};
-  const sortBy = settings.sortBy || store.get('sortBy') || 'title';
-  const splitEnabled = settings.splitArtists !== false;
-
-  if (tracks === lastTracksRef && query === lastQuery && sortBy === lastSort && splitEnabled === lastSplit) {
-    return { tracks, filtered: cachedFiltered, albums: cachedAlbums, artists: cachedArtists };
-  }
-
-  lastTracksRef = tracks;
-  lastQuery = query;
-  lastSort = sortBy;
-  lastSplit = splitEnabled;
-
-  let list = tracks;
-  if (query) {
-    list = tracks.filter((tr) =>
-      normalizeText(tr.title).includes(query) ||
-      normalizeText(tr.artist).includes(query) ||
-      normalizeText(tr.album).includes(query)
-    );
-  }
-
-  cachedFiltered = [...list].sort((a, b) => {
-    if (sortBy === 'artist') return (a.artist || '').localeCompare(b.artist || '');
-    if (sortBy === 'album') return (a.album || '').localeCompare(b.album || '');
-    if (sortBy === 'duration') return (b.duration || 0) - (a.duration || 0);
-    if (sortBy === 'added') return (b.addedAt || 0) - (a.addedAt || 0);
-    return (a.title || '').localeCompare(b.title || '');
-  });
-
-  const albMap = new Map();
-  const artMap = new Map();
-  for (let i = 0; i < cachedFiltered.length; i++) {
-    const tr = cachedFiltered[i];
-    const aKey = `${tr.album || 'Single'}::${tr.artist || 'Unknown'}`;
-    if (!albMap.has(aKey)) {
-      albMap.set(aKey, {
-        name: tr.album || 'Single',
-        artist: tr.artist || 'Unknown',
-        year: tr.year || '',
-        ph: tr.ph || 1,
-        cover: tr.cover || null,
-        tracks: []
-      });
-    }
-    albMap.get(aKey).tracks.push(tr);
-
-    const rNames = splitArtistsList(tr.artist || 'Unknown', splitEnabled);
-    for (const rName of rNames) {
-      if (!artMap.has(rName)) {
-        artMap.set(rName, { name: rName, ph: tr.ph || 1, tracks: [] });
-      }
-      artMap.get(rName).tracks.push(tr);
-    }
-  }
-
-  cachedAlbums = Array.from(albMap.values());
-  cachedArtists = Array.from(artMap.values());
-
-  return { tracks, filtered: cachedFiltered, albums: cachedAlbums, artists: cachedArtists };
-}
+// Cached derived arrays invalidated only when tracks/query/sort/split change (see core/derived.js)
 
 function drainTintQueue() {
   if (tintBusy || !tintQueue.length) return;
@@ -248,10 +182,10 @@ function renderArtistLinks(rawArtist = '') {
   const parts = splitArtistsList(rawArtist || 'Unknown', splitEnabled);
   if (parts.length <= 1) {
     const label = parts[0] || rawArtist || 'Unknown';
-    return `<span class="artist-link" data-filter-artist="${escapeHtml(label)}">${escapeHtml(label)}</span>`;
+    return `<a class="artist-link" href="${router.artistHref(label)}">${escapeHtml(label)}</a>`;
   }
   return parts
-    .map((name) => `<span class="artist-link" data-filter-artist="${escapeHtml(name)}">${escapeHtml(name)}</span>`)
+    .map((name) => `<a class="artist-link" href="${router.artistHref(name)}">${escapeHtml(name)}</a>`)
     .join('<span class="artist-sep">, </span>');
 }
 
@@ -367,213 +301,6 @@ function scheduleArtistPhotoFetch(artistsToFetch) {
   scheduleIdle(next);
 }
 
-function renderStatsView(tracks, artists) {
-  const host = document.getElementById('view-stats-body');
-  const countEl = document.getElementById('stats-count');
-  if (countEl) countEl.textContent = t('views.trackCount', { count: tracks.length });
-  if (!host) return;
-  if (!tracks.length) {
-    host.innerHTML = renderEmptyState();
-    return;
-  }
-
-  const history = Array.isArray(store.get('playHistory')) ? store.get('playHistory') : [];
-  const counts = store.get('playCounts') || {};
-  const totalPlays = history.length || Object.values(counts).reduce((a, b) => a + (Number(b) || 0), 0);
-  const totalSec = history.reduce((acc, h) => acc + (Number(h.duration) || 0), 0);
-  const totalMins = Math.round(totalSec / 60);
-
-  // Breakdown of lyrics coverage: Synced / Plain / Instrumental / Missing
-  let syncedCnt = 0; let plainCnt = 0; let instCnt = 0; let missingCnt = 0;
-  for (const tr of tracks) {
-    if (tr.lyricFormat === 'synced' || tr.lyricFormat === 'enhanced') syncedCnt++;
-    else if (tr.lyricFormat === 'plain') plainCnt++;
-    else if (tr.isInstrumental) instCnt++;
-    else missingCnt++;
-  }
-  const covTotal = Math.max(1, tracks.length);
-  const covPct = Math.round(((syncedCnt + plainCnt + instCnt) / covTotal) * 100);
-  const syncedPct = (syncedCnt / covTotal) * 100;
-  const plainPct = (plainCnt / covTotal) * 100;
-  const instPct = (instCnt / covTotal) * 100;
-  const missingPct = Math.max(0, 100 - syncedPct - plainPct - instPct);
-
-  // 16-week (112 days) activity heatmap + streak + avg daily plays
-  const dayCounts = new Map();
-  const hourBuckets = new Array(24).fill(0);
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  for (const h of history) {
-    const dt = new Date(h.ts || 0);
-    hourBuckets[dt.getHours()]++;
-    dt.setHours(0, 0, 0, 0);
-    const key = dt.toISOString().slice(0, 10);
-    dayCounts.set(key, (dayCounts.get(key) || 0) + 1);
-  }
-  const days = [];
-  for (let i = 111; i >= 0; i--) {
-    const d = new Date(today.getTime() - i * 86400000);
-    const key = d.toISOString().slice(0, 10);
-    const c = dayCounts.get(key) || 0;
-    const lvl = c === 0 ? 0 : c === 1 ? 1 : c <= 3 ? 2 : c <= 6 ? 3 : 4;
-    days.push({ key, c, lvl });
-  }
-
-  let streak = 0;
-  for (let i = days.length - 1; i >= 0; i--) {
-    if (days[i].c > 0) streak++;
-    else if (i < days.length - 1) break;
-  }
-  const activeDays = Math.max(1, dayCounts.size);
-  const avgDaily = (totalPlays / activeDays).toFixed(1);
-  const maxHour = Math.max(1, ...hourBuckets);
-
-  // Top Artists by play counts (or track count fallback)
-  const splitEnabled = store.get('settings')?.splitArtists !== false;
-  const artistScores = new Map();
-  for (const tr of tracks) {
-    const sc = counts[tr.id] || 0;
-    for (const name of splitArtistsList(tr.artist || 'Unknown', splitEnabled)) {
-      artistScores.set(name, (artistScores.get(name) || 0) + (sc || 0.2));
-    }
-  }
-  const topArtists = Array.from(artistScores.entries())
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 6);
-  const maxArtist = topArtists[0]?.[1] || 1;
-
-  // Top Tracks
-  const topTracks = [...tracks]
-    .map((tr) => ({ tr, c: counts[tr.id] || 0 }))
-    .sort((a, b) => b.c - a.c)
-    .slice(0, 6);
-  const maxTrack = Math.max(1, topTracks[0]?.c || 1);
-
-  // Genres
-  const genreMap = new Map();
-  for (const tr of tracks) {
-    const g = (tr.genre || 'Unknown').trim() || 'Unknown';
-    genreMap.set(g, (genreMap.get(g) || 0) + 1);
-  }
-  const topGenres = Array.from(genreMap.entries()).sort((a, b) => b[1] - a[1]).slice(0, 6);
-  const maxGenre = topGenres[0]?.[1] || 1;
-
-  host.innerHTML = `
-    <div class="stats-shell">
-      <div class="stats-kpis">
-        <div class="stats-kpi">
-          <span class="stats-kpi-val t-num">${num(totalPlays)}</span>
-          <span class="stats-kpi-lbl">${escapeHtml(t('views.statsTotalPlays'))}</span>
-        </div>
-        <div class="stats-kpi">
-          <span class="stats-kpi-val t-num">${num(totalMins)}m</span>
-          <span class="stats-kpi-lbl">${escapeHtml(t('views.statsTotalTime'))}</span>
-        </div>
-        <div class="stats-kpi">
-          <span class="stats-kpi-val t-num">${num(streak)}</span>
-          <span class="stats-kpi-lbl">${escapeHtml(t('views.statsStreak'))}</span>
-        </div>
-        <div class="stats-kpi">
-          <span class="stats-kpi-val t-num">${num(avgDaily)}</span>
-          <span class="stats-kpi-lbl">${escapeHtml(t('views.statsAvgDaily'))}</span>
-        </div>
-        <div class="stats-kpi">
-          <span class="stats-kpi-val t-num">${num(covPct)}%</span>
-          <span class="stats-kpi-lbl">${escapeHtml(t('views.statsLyricsCov'))}</span>
-        </div>
-        <div class="stats-kpi">
-          <span class="stats-kpi-val t-num">${num(tracks.length)}</span>
-          <span class="stats-kpi-lbl">${escapeHtml(t('views.statsTracks'))}</span>
-        </div>
-      </div>
-
-      <section class="stats-card">
-        <h2 class="stats-card-title">${escapeHtml(t('views.statsLyricsCov'))}</h2>
-        <div class="stats-cov-bar" role="img" aria-label="${escapeHtml(t('views.statsLyricsCov'))}">
-          <span class="stats-cov-seg synced" style="width:${syncedPct.toFixed(1)}%" title="${escapeHtml(t('views.statsCovSynced'))}: ${syncedCnt}"></span>
-          <span class="stats-cov-seg plain" style="width:${plainPct.toFixed(1)}%" title="${escapeHtml(t('views.statsCovPlain'))}: ${plainCnt}"></span>
-          <span class="stats-cov-seg inst" style="width:${instPct.toFixed(1)}%" title="${escapeHtml(t('views.statsCovInst'))}: ${instCnt}"></span>
-          <span class="stats-cov-seg none" style="width:${missingPct.toFixed(1)}%" title="${escapeHtml(t('views.statsCovMissing'))}: ${missingCnt}"></span>
-        </div>
-        <div class="stats-cov-legend">
-          <span><i class="stats-cov-dot synced"></i>${escapeHtml(t('views.statsCovSynced'))} <b class="t-num">${num(syncedCnt)}</b></span>
-          <span><i class="stats-cov-dot plain"></i>${escapeHtml(t('views.statsCovPlain'))} <b class="t-num">${num(plainCnt)}</b></span>
-          <span><i class="stats-cov-dot inst"></i>${escapeHtml(t('views.statsCovInst'))} <b class="t-num">${num(instCnt)}</b></span>
-          <span><i class="stats-cov-dot none"></i>${escapeHtml(t('views.statsCovMissing'))} <b class="t-num">${num(missingCnt)}</b></span>
-        </div>
-      </section>
-
-      <div class="stats-cols">
-        <section class="stats-card">
-          <h2 class="stats-card-title">${escapeHtml(t('views.statsHeatmap'))}</h2>
-          <div class="heatmap-grid" role="img" aria-label="${escapeHtml(t('views.statsHeatmap'))}">
-            ${days.map((d) => `<span class="hm-cell hm-lvl-${d.lvl}" title="${d.key}: ${d.c}"></span>`).join('')}
-          </div>
-        </section>
-
-        <section class="stats-card">
-          <h2 class="stats-card-title">${escapeHtml(t('views.statsPeakHours'))}</h2>
-          <div class="stats-hours-grid" role="img" aria-label="${escapeHtml(t('views.statsPeakHours'))}">
-            ${hourBuckets.map((val, hr) => {
-              const hPct = val === 0 ? 4 : Math.max(10, Math.round((val / maxHour) * 100));
-              return `<div class="stats-hour-col" title="${String(hr).padStart(2, '0')}:00 — ${val}"><span class="stats-hour-bar" style="height:${hPct}%"></span></div>`;
-            }).join('')}
-          </div>
-        </section>
-      </div>
-
-      <div class="stats-cols">
-        <section class="stats-card">
-          <h2 class="stats-card-title">${escapeHtml(t('views.statsTopArtists'))}</h2>
-          <div class="stats-bar-list">
-            ${topArtists.map(([name, val]) => {
-              const photo = getCachedArtistPhoto(name);
-              const avHtml = photo
-                ? `<span class="stats-artist-av has-photo" data-artist-photo="${escapeHtml(name)}"><img src="${photo}" alt="" loading="lazy"></span>`
-                : `<span class="stats-artist-av" data-artist-photo="${escapeHtml(name)}">${escapeHtml(getInitials(name))}</span>`;
-              return `
-                <div class="stats-bar-row">
-                  ${avHtml}
-                  <span class="stats-bar-name ell artist-link" data-filter-artist="${escapeHtml(name)}">${escapeHtml(name)}</span>
-                  <div class="stats-bar-track"><div class="stats-bar-fill" style="width:${Math.max(8, Math.round((val / maxArtist) * 100))}%"></div></div>
-                </div>
-              `;
-            }).join('')}
-          </div>
-        </section>
-
-        <section class="stats-card">
-          <h2 class="stats-card-title">${escapeHtml(t('views.statsTopTracks'))}</h2>
-          <div class="stats-bar-list">
-            ${topTracks.map(({ tr, c }) => `
-              <div class="stats-bar-row" data-track-id="${escapeHtml(tr.id)}" style="cursor:pointer;">
-                <span class="stats-bar-name ell">${escapeHtml(tr.title)}</span>
-                <div class="stats-bar-track"><div class="stats-bar-fill" style="width:${Math.max(6, Math.round((c / maxTrack) * 100))}%"></div></div>
-                <span class="stats-bar-num t-num">${num(c)}</span>
-              </div>
-            `).join('')}
-          </div>
-        </section>
-
-        <section class="stats-card">
-          <h2 class="stats-card-title">${escapeHtml(t('views.statsGenres'))}</h2>
-          <div class="stats-bar-list">
-            ${topGenres.map(([name, c]) => `
-              <div class="stats-bar-row">
-                <span class="stats-bar-name ell">${escapeHtml(name)}</span>
-                <div class="stats-bar-track"><div class="stats-bar-fill" style="width:${Math.max(8, Math.round((c / maxGenre) * 100))}%"></div></div>
-                <span class="stats-bar-num t-num">${num(c)}</span>
-              </div>
-            `).join('')}
-          </div>
-        </section>
-      </div>
-    </div>
-  `;
-
-  scheduleArtistPhotoFetch(topArtists.map(([n]) => n));
-}
-
 function renderEmptyState() {
   return `
     <div class="empty-hero">
@@ -618,7 +345,7 @@ function renderTrackRow(track, idx, currentId, favorites, useFa) {
         <span class="t-title ell">${escapeHtml(track.title)}</span>
         <span class="t-artist ell">${renderArtistLinks(track.artist)}</span>
       </span>
-      <span class="t-album ell" role="cell">${escapeHtml(track.album || '—')}</span>
+      <span class="t-album" role="cell">${track.album ? `<a class="t-album-a ell" href="${router.albumHref(albumKeyOf(track))}" title="${escapeHtml(track.album)}">${escapeHtml(track.album)}</a>` : '<span class="t-album-none">—</span>'}</span>
       <span class="t-badge-col" role="cell">${badge}</span>
       <span class="t-dur t-num" role="cell">${formatTime(track.duration, useFa)}</span>
       <span class="t-actions" role="cell">
@@ -846,6 +573,17 @@ function renderActiveViewOnly(viewName = store.get('view') || 'home') {
     document.getElementById('songs-vm-list')?.classList.toggle('active', mode === 'list');
     document.getElementById('songs-vm-collage')?.classList.toggle('active', mode === 'collage');
     document.getElementById('songs-vm-treemap')?.classList.toggle('active', mode === 'treemap');
+    const sortWrap = document.getElementById('songs-sort-wrap');
+    const zoomWrap = document.getElementById('tm-zoom-wrap');
+    const isTm = mode === 'treemap';
+    if (sortWrap) {
+      sortWrap.classList.toggle('is-collapsed', isTm);
+      sortWrap.setAttribute('aria-hidden', String(isTm));
+    }
+    if (zoomWrap) {
+      zoomWrap.classList.toggle('is-collapsed', !isTm);
+      zoomWrap.setAttribute('aria-hidden', String(!isTm));
+    }
     if (mode === 'collage' && host) {
       if (!filtered.length) {
         host.innerHTML = renderEmptyState();
@@ -890,38 +628,72 @@ function renderActiveViewOnly(viewName = store.get('view') || 'home') {
         const raw = songsToWeights(adapted, { transform: 'log', fullThreshold: 0.9, halfCredit: 0.5 });
         const capped = prepareItems(raw, { quantum: 'auto', minWeight: 1 }).slice(0, 120);
         const W = Math.max(240, Math.round(host.clientWidth || 1000));
+        const isMobileTm = window.innerWidth <= 820;
         const totalW = capped.reduce((s, it) => s + it.weight, 0);
-        const targetUnit = 92;
-        const H = Math.max(Math.round(window.innerHeight - 190), Math.round((totalW * targetUnit * targetUnit) / W));
+        const targetUnit = isMobileTm ? 56 : 92;
+        const H = Math.max(
+          Math.round(window.innerHeight - (isMobileTm ? 220 : 190)),
+          Math.round((totalW * targetUnit * targetUnit) / W)
+        );
 
         if (!capped.length) {
           host.innerHTML = `<div class="tm-empty">${escapeHtml(t('views.emptyTitle') || 'آهنگی با پخش معتبر نیست')}</div>`;
         } else {
-          const { rects } = squarify(capped, W, H, 1);
-          const gap = 8;
-          host.innerHTML = `<div class="songs-treemap" style="height:${H}px">${rects.map((r) => {
-            const it = r.item;
-            const inset = Math.max(0, Math.min(gap / 2, (r.w - 1) / 2, (r.h - 1) / 2));
-            const cw = Math.max(1, r.w - inset * 2);
-            const ch = Math.max(1, r.h - inset * 2);
-            const px = r.x + inset;
-            const py = r.y + inset;
-            const isCur = it.id === curId;
-            const pctL = (px / W) * 100;
-            const pctT = (py / H) * 100;
-            const pctW = (cw / W) * 100;
-            const pctH = (ch / H) * 100;
-            const showTitle = cw > 74 && ch > 56;
-            const tip = `${it.title || ''} — ${it.artist || ''}`;
+          // True Fibonacci Golden Rectangle spiral tiling (34, 21, 13, 8, 5, 3, 2, 1, 1).
+          // Desktop: 55×34 landscape. Mobile (<= 820px): rotated 90° clockwise to 34×55 portrait.
+          // Every tile is strictly a 1:1 square with zero gaps and zero overlap.
+          const FIB_SLOTS = [
+            { x: 0,  y: 0,  s: 34 },
+            { x: 34, y: 0,  s: 21 },
+            { x: 42, y: 21, s: 13 },
+            { x: 34, y: 26, s: 8 },
+            { x: 34, y: 21, s: 5 },
+            { x: 39, y: 21, s: 3 },
+            { x: 40, y: 24, s: 2 },
+            { x: 39, y: 25, s: 1 },
+            { x: 39, y: 24, s: 1 }
+          ];
+          const pctStr = (v) => `${(Math.round(v * 10000) / 100).toFixed(2)}%`;
 
-            return `
-              <article class="tm-tile ${isCur ? 'current' : ''}" data-track-id="${escapeHtml(it.id)}" style="left:${pctL.toFixed(3)}%;top:${pctT.toFixed(3)}%;width:${pctW.toFixed(3)}%;height:${pctH.toFixed(3)}%;" title="${escapeHtml(tip)}">
-                ${renderArt({ ph: it.ph, cover: it.cover })}
-                <div class="tm-scrim" aria-hidden="true"></div>
-                ${showTitle ? `<div class="tm-meta"><p class="tm-title ell">${escapeHtml(it.title || '')}</p></div>` : ''}
-              </article>
-            `;
+          const ordered = [...capped].sort((a, b) => (b.weight || 0) - (a.weight || 0));
+          const panels = [];
+          for (let i = 0; i < ordered.length; i += FIB_SLOTS.length) {
+            panels.push(ordered.slice(i, i + FIB_SLOTS.length));
+          }
+
+          host.innerHTML = `<div class="songs-treemap tm-spiral-stack" dir="ltr">${panels.map((group, pIdx) => {
+            const variant = pIdx % 4;
+            const tilesHtml = group.map((it, slotIdx) => {
+              const slot = FIB_SLOTS[slotIdx];
+              const isCur = it.id === curId;
+              const tip = `${it.title || ''} — ${it.artist || ''}`;
+              // Base 90°-rotated portrait coordinates inside 34×55
+              const px = 34 - slot.y - slot.s;
+              const py = slot.x;
+              // Alternate slot arrangement per panel (keeps every cover upright)
+              const vx = (variant === 2 || variant === 3) ? (34 - px - slot.s) : px;
+              const vy = (variant === 1 || variant === 2) ? (55 - py - slot.s) : py;
+
+              const mx = pctStr(vx / 34);
+              const my = pctStr(vy / 55);
+              const mw = pctStr(slot.s / 34);
+              const mh = pctStr(slot.s / 55);
+              const showTitle = slotIdx <= 2;
+              const sizeCls = slotIdx === 0 ? 'fib-lg' : (slotIdx <= 2 ? 'fib-md' : (slotIdx <= 4 ? 'fib-sm' : 'fib-xs'));
+
+              return `
+                <article class="tm-tile fib-tile ${sizeCls} ${isCur ? 'current' : ''}" data-track-id="${escapeHtml(it.id)}" title="${escapeHtml(tip)}" style="--mx:${mx};--my:${my};--mw:${mw};--mh:${mh};">
+                  <div class="fib-inner">
+                    ${renderArt({ ph: it.ph, cover: it.cover })}
+                    <div class="tm-scrim" aria-hidden="true"></div>
+                    ${showTitle ? `<div class="tm-meta"><p class="tm-title ell">${escapeHtml(it.title || '')}</p></div>` : ''}
+                  </div>
+                </article>
+              `;
+            }).join('');
+            return `<div class="fib-spiral">${tilesHtml}</div>`;
           }).join('')}</div>`;
+          if (typeof window.applyTmZoom === 'function') window.applyTmZoom(false);
         }
       }
     } else {
@@ -930,102 +702,65 @@ function renderActiveViewOnly(viewName = store.get('view') || 'home') {
   } else if (viewName === 'albums') {
     const albumsCount = document.getElementById('albums-count');
     const albumsBody = document.getElementById('view-albums-body');
-    const activeAlbumName = store.get('activeAlbumName');
-    const activeAlbum = activeAlbumName
-      ? albums.find((a) => a.name.toLowerCase() === activeAlbumName.toLowerCase())
-      : null;
-
-    if (activeAlbum && albumsBody) {
-      if (albumsCount) albumsCount.textContent = activeAlbum.name;
-      albumsBody.innerHTML = `
-        <div style="display:flex; align-items:center; gap:20px; margin-bottom:24px; flex-wrap:wrap;">
-          <div style="width:132px; height:132px; flex:none; border-radius:var(--r-lg); overflow:hidden;">
-            ${renderArt({ ph: activeAlbum.ph, cover: activeAlbum.cover })}
-          </div>
-          <div style="flex:1; min-width:200px;">
-            <h2 class="hs-title" style="margin:0 0 6px;">${escapeHtml(activeAlbum.name)}</h2>
-            <p class="card-sub" style="margin:0 0 14px;">${escapeHtml(activeAlbum.artist)}${activeAlbum.year ? ` · ${num(activeAlbum.year)}` : ''} · ${escapeHtml(t('views.trackCount', { count: activeAlbum.tracks.length }))}</p>
-            <div style="display:flex; gap:8px; flex-wrap:wrap;">
-              <button class="btn primary" type="button" data-play-album="${escapeHtml(activeAlbum.name)}">${icon('i-play')} ${escapeHtml(t('player.play'))}</button>
-              <button class="btn" type="button" data-shuffle-album="${escapeHtml(activeAlbum.name)}">${icon('i-shuffle')} پخش تصادفی</button>
-              <button class="btn" type="button" data-action="back-albums">${escapeHtml(t('player.back'))}</button>
-            </div>
-          </div>
-        </div>
-        <div id="album-table-host"></div>
-      `;
-      renderChunkedTable(document.getElementById('album-table-host'), 'songs', activeAlbum.tracks, activeAlbum.name);
-    } else if (albumsBody) {
-      if (albumsCount) albumsCount.textContent = t('views.albumCount', { count: albums.length });
-      const slice = albums.slice(0, 120);
+    const albSort = store.get('albumsSortBy') || 'title';
+    const sortedAlbums = [...albums].sort((a, b) => {
+      if (albSort === 'artist') return (a.artist || '').localeCompare(b.artist || '');
+      if (albSort === 'tracks') return (b.tracks?.length || 0) - (a.tracks?.length || 0);
+      if (albSort === 'year') return (Number(b.year) || 0) - (Number(a.year) || 0);
+      return (a.name || '').localeCompare(b.name || '');
+    });
+    if (albumsCount) albumsCount.textContent = t('views.albumCount', { count: sortedAlbums.length });
+    if (albumsBody) {
+      const slice = sortedAlbums.slice(0, 120);
       albumsBody.innerHTML = slice.length
         ? `<div class="card-grid">${slice.map((al) => `
-            <article class="card" data-open-album="${escapeHtml(al.name)}" tabindex="0">
+            <a class="card" href="${router.albumHref(al.key)}" tabindex="0">
               <div class="card-art">
                 ${renderArt({ ph: al.ph, cover: al.cover })}
                 <button class="play-fab" type="button" data-play-first="${escapeHtml(al.tracks[0].id)}" aria-label="${escapeHtml(t('player.play'))}">${icon('i-play')}</button>
               </div>
               <p class="card-title ell">${escapeHtml(al.name)}</p>
               <p class="card-sub ell">${escapeHtml(al.artist)}${al.year ? ` · ${num(al.year)}` : ''}</p>
-            </article>
+            </a>
           `).join('')}</div>`
         : renderEmptyState();
     }
+  } else if (viewName === 'album') {
+    renderAlbumPage(findAlbumByKey(store.get('activeAlbumKey')), ensureDerived({ all: true }).albums);
   } else if (viewName === 'artists') {
     const artistsCount = document.getElementById('artists-count');
     const artistsBody = document.getElementById('view-artists-body');
-    const activeArtistName = store.get('activeArtistName');
-    const activeArtist = activeArtistName
-      ? artists.find((a) => a.name.toLowerCase() === activeArtistName.toLowerCase())
-      : null;
     const usePhotos = Boolean(store.get('settings')?.fetchArtistPhotos);
-
-    if (activeArtist && artistsBody) {
-      const useFa = store.get('settings').lang === 'fa' && store.get('settings').persianDigits;
-      const counts = store.get('playCounts') || {};
-      const totalPlays = activeArtist.tracks.reduce((acc, tr) => acc + (Number(counts[tr.id]) || 0), 0);
-      const totalDur = activeArtist.tracks.reduce((acc, tr) => acc + (Number(tr.duration) || 0), 0);
-      const photo = usePhotos ? getCachedArtistPhoto(activeArtist.name) : null;
-      if (artistsCount) artistsCount.textContent = activeArtist.name;
-      artistsBody.innerHTML = `
-        <div class="artist-page-hero">
-          <div class="artist-page-avatar av-${activeArtist.ph}${photo ? ' has-photo' : ''}" data-artist-photo="${escapeHtml(activeArtist.name)}">${photo ? `<img src="${photo}" alt="" loading="lazy">` : escapeHtml(getInitials(activeArtist.name))}</div>
-          <div class="artist-page-info">
-            <h2 class="artist-page-title">${escapeHtml(activeArtist.name)}</h2>
-            <p class="artist-page-meta t-num">${escapeHtml(t('views.trackCount', { count: activeArtist.tracks.length }))}${totalDur > 0 ? ` · ${escapeHtml(formatTime(totalDur, useFa))}` : ''}${totalPlays > 0 ? ` · ${num(totalPlays)}` : ''}</p>
-          </div>
-          <div class="artist-page-actions">
-            <button class="btn artist-back-btn" type="button" data-action="back-artists">${icon('i-chev-left')}<span>${escapeHtml(t('player.back'))}</span></button>
-            <button class="btn btn-primary" type="button" data-play-artist="${escapeHtml(activeArtist.name)}">${icon('i-play')}${escapeHtml(t('player.play'))}</button>
-            <button class="btn" type="button" data-shuffle-artist="${escapeHtml(activeArtist.name)}">${icon('i-shuffle')}${escapeHtml(t('views.shuffleAll'))}</button>
-          </div>
-        </div>
-        <div id="artist-table-host"></div>
-      `;
-      renderChunkedTable(document.getElementById('artist-table-host'), 'songs', activeArtist.tracks, activeArtist.name);
-      if (usePhotos) scheduleArtistPhotoFetch([activeArtist.name]);
-    } else {
-      if (artistsCount) artistsCount.textContent = t('views.artistCount', { count: artists.length });
-      if (artistsBody) {
-        const slice = artists.slice(0, 120);
-        artistsBody.innerHTML = slice.length
-          ? `<div class="card-grid">${slice.map((ar) => {
-              const photo = usePhotos ? getCachedArtistPhoto(ar.name) : null;
-              return `
-                <article class="card card-round" data-open-artist="${escapeHtml(ar.name)}">
-                  <div class="card-art avatar av-${ar.ph}${photo ? ' has-photo' : ''}" data-artist-photo="${escapeHtml(ar.name)}">${photo ? `<img src="${photo}" alt="" loading="lazy">` : escapeHtml(getInitials(ar.name))}
-                    <button class="play-fab" type="button" data-play-first="${escapeHtml(ar.tracks[0].id)}" aria-label="${escapeHtml(t('player.play'))}">${icon('i-play')}</button>
-                  </div>
-                  <p class="card-title ell">${escapeHtml(ar.name)}</p>
-                  <p class="card-sub ell t-num">${escapeHtml(t('views.trackCount', { count: ar.tracks.length }))}</p>
-                </article>`;
-            }).join('')}</div>`
-          : renderEmptyState();
-        if (usePhotos && slice.length) {
-          scheduleArtistPhotoFetch(slice.map((ar) => ar.name));
-        }
+    const artSort = store.get('artistsSortBy') || 'name';
+    const counts = store.get('playCounts') || {};
+    const playsOfArtist = (ar) => (ar.tracks || []).reduce((sum, tr) => sum + (Number(counts[tr.id]) || 0), 0);
+    const sortedArtists = [...artists].sort((a, b) => {
+      if (artSort === 'tracks') return (b.tracks?.length || 0) - (a.tracks?.length || 0);
+      if (artSort === 'plays') return playsOfArtist(b) - playsOfArtist(a);
+      return (a.name || '').localeCompare(b.name || '');
+    });
+    if (artistsCount) artistsCount.textContent = t('views.artistCount', { count: sortedArtists.length });
+    if (artistsBody) {
+      const slice = sortedArtists.slice(0, 120);
+      artistsBody.innerHTML = slice.length
+        ? `<div class="card-grid">${slice.map((ar) => {
+            const photo = usePhotos ? getCachedArtistPhoto(ar.name) : null;
+            return `
+              <a class="card card-round" href="${router.artistHref(ar.name)}" tabindex="0">
+                <div class="card-art avatar av-${ar.ph}${photo ? ' has-photo' : ''}" data-artist-photo="${escapeHtml(ar.name)}">${photo ? `<img src="${photo}" alt="" loading="lazy">` : escapeHtml(getInitials(ar.name))}
+                  <button class="play-fab" type="button" data-play-first="${escapeHtml(ar.tracks[0].id)}" aria-label="${escapeHtml(t('player.play'))}">${icon('i-play')}</button>
+                </div>
+                <p class="card-title ell">${escapeHtml(ar.name)}</p>
+                <p class="card-sub ell t-num">${escapeHtml(t('views.trackCount', { count: ar.tracks.length }))}</p>
+              </a>`;
+          }).join('')}</div>`
+        : renderEmptyState();
+      if (usePhotos && slice.length) {
+        scheduleArtistPhotoFetch(slice.map((ar) => ar.name));
       }
     }
+  } else if (viewName === 'artist') {
+    renderArtistPage(findArtistByName(store.get('activeArtistName')));
   } else if (viewName === 'playlists') {
     const plCount = document.getElementById('playlists-count');
     const plBody = document.getElementById('view-playlists-body');
@@ -1035,13 +770,24 @@ function renderActiveViewOnly(viewName = store.get('view') || 'home') {
       const activePl = playlists.find((p) => p.id === activePlId);
       if (activePl) {
         const plTracks = activePl.trackIds.map((id) => tracks.find((tr) => tr.id === id)).filter(Boolean);
+        const plDur = plTracks.reduce((a, tr) => a + (tr.duration || 0), 0);
+        const useFa = store.get('settings').lang === 'fa' && store.get('settings').persianDigits;
         plBody.innerHTML = `
-          <div style="margin-bottom:16px; display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap;">
-            <h2 class="hs-title" style="margin:0">${escapeHtml(activePl.name)}</h2>
-            <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-              <button class="btn" type="button" data-action="rename-playlist" data-pl-id="${escapeHtml(activePl.id)}">تغییر نام</button>
-              <button class="btn" type="button" data-action="delete-playlist" data-pl-id="${escapeHtml(activePl.id)}">حذف پلی‌لیست</button>
-              <button class="btn" type="button" data-action="back-playlists">${escapeHtml(t('player.back'))}</button>
+          <nav class="crumbs" aria-label="${escapeHtml(t('album.breadcrumb'))}">
+            <a href="#/playlists">${escapeHtml(t('views.playlists'))}</a>
+            <span class="crumb-sep">/</span>
+            <span class="crumb-cur ell">${escapeHtml(activePl.name)}</span>
+          </nav>
+          <div class="pld-head">
+            <div class="pld-info">
+              <h2 class="pld-title ell">${escapeHtml(activePl.name)}</h2>
+              <p class="pld-meta t-num">${escapeHtml(t('views.trackCount', { count: plTracks.length }))}${plDur ? ` · ${escapeHtml(formatTime(plDur, useFa))}` : ''}</p>
+            </div>
+            <div class="pld-actions">
+              <button class="btn btn-primary" type="button" data-play-pl="${escapeHtml(activePl.id)}">${icon('i-play')}<span>${escapeHtml(t('player.play'))}</span></button>
+              <button class="btn" type="button" data-shuffle-pl="${escapeHtml(activePl.id)}">${icon('i-shuffle')}<span>${escapeHtml(t('views.shuffleAll'))}</span></button>
+              <button class="btn" type="button" data-action="rename-playlist" data-pl-id="${escapeHtml(activePl.id)}">${icon('i-sliders')}<span>${escapeHtml(t('playlist.rename'))}</span></button>
+              <button class="btn danger ghost" type="button" data-action="delete-playlist" data-pl-id="${escapeHtml(activePl.id)}">${icon('i-trash')}<span>${escapeHtml(t('playlist.delete'))}</span></button>
             </div>
           </div>
           <div id="playlist-table-host"></div>
@@ -1049,13 +795,13 @@ function renderActiveViewOnly(viewName = store.get('view') || 'home') {
         renderChunkedTable(document.getElementById('playlist-table-host'), 'songs', plTracks, activePl.name);
       } else if (playlists.length) {
         plBody.innerHTML = `<div class="card-grid">${playlists.map((pl) => `
-          <article class="card" data-open-playlist="${escapeHtml(pl.id)}">
+          <a class="card" href="${router.playlistHref(pl.id)}">
             <div class="card-art art ph-${pl.ph || 2}">
-              <button class="play-fab" type="button" aria-label="${escapeHtml(t('player.play'))}">${icon('i-play')}</button>
+              <button class="play-fab" type="button" data-play-first="${escapeHtml(pl.trackIds[0] || '')}" aria-label="${escapeHtml(t('player.play'))}">${icon('i-play')}</button>
             </div>
             <p class="card-title ell">${escapeHtml(pl.name)}</p>
             <p class="card-sub ell t-num">${escapeHtml(t('views.trackCount', { count: pl.trackIds.length }))}</p>
-          </article>
+          </a>
         `).join('')}</div>`;
       } else {
         plBody.innerHTML = renderEmptyState();
@@ -1067,7 +813,7 @@ function renderActiveViewOnly(viewName = store.get('view') || 'home') {
     if (favCount) favCount.textContent = t('views.trackCount', { count: favTracks.length });
     renderChunkedTable(document.getElementById('view-favorites-body'), 'favorites', favTracks, t('views.favorites'));
   } else if (viewName === 'stats') {
-    renderStatsView(tracks, artists);
+    renderStatsPage(tracks);
   }
 
   dirtyViews.delete(viewName);
@@ -1088,7 +834,7 @@ export function renderViews(forceAll = false) {
  * Instant DOM patch (< 0.2ms) when switching the playing track — ZERO rebuild!
  */
 function patchCurrentTrackHighlight(trackId) {
-  document.querySelectorAll('.t-row.current, .pop-card.current, .tm-tile.current').forEach((el) => {
+  document.querySelectorAll('.t-row.current, .pop-card.current, .tm-tile.current, .alb-row.current, .art-top-row.current, .rot-row.current').forEach((el) => {
     if (el.dataset.trackId !== trackId) {
       el.classList.remove('current');
       if (el.classList.contains('t-row')) {
@@ -1103,12 +849,18 @@ function patchCurrentTrackHighlight(trackId) {
   });
   if (!trackId) return;
   document.querySelectorAll(`[data-track-id="${CSS.escape(trackId)}"]`).forEach((el) => {
-    if (el.classList.contains('t-row') || el.classList.contains('pop-card') || el.classList.contains('tm-tile')) {
+    if (el.classList.contains('t-row') || el.classList.contains('pop-card') || el.classList.contains('tm-tile') || el.classList.contains('alb-row') || el.classList.contains('art-top-row')) {
       el.classList.add('current');
       if (el.classList.contains('t-row')) {
         const col = el.querySelector('.t-idx');
         if (col) {
           col.className = 't-eq t-idx';
+          col.innerHTML = icon('i-eq', 'i-14');
+        }
+      }
+      if (el.classList.contains('alb-row')) {
+        const col = el.querySelector('.alb-c-num');
+        if (col && !col.classList.contains('t-eq')) {
           col.innerHTML = icon('i-eq', 'i-14');
         }
       }
@@ -1149,6 +901,18 @@ export function bindViewEvents(handlers) {
   }, { passive: true });
 
   viewWrap.addEventListener('click', (e) => {
+    // Real anchors (album/artist/playlist links, crumbs…) navigate natively
+    // via href — never let them fall through to the row-play handler.
+    const playFirst = e.target.closest('[data-play-first]');
+    if (playFirst) {
+      // play FABs sit inside anchor cards — block the card navigation
+      e.preventDefault();
+      e.stopPropagation();
+      if (playFirst.dataset.playFirst) handlers.playTrack(playFirst.dataset.playFirst);
+      return;
+    }
+    if (e.target.closest('a[href]')) return;
+
     const hcDir = e.target.closest('[data-hc-dir]');
     if (hcDir) {
       e.stopPropagation();
@@ -1193,93 +957,6 @@ export function bindViewEvents(handlers) {
       return;
     }
 
-    const artistBtn = e.target.closest('[data-filter-artist], [data-open-artist]');
-    if (artistBtn && !e.target.closest('[data-play-first]')) {
-      e.stopPropagation();
-      const name = artistBtn.dataset.filterArtist || artistBtn.dataset.openArtist || '';
-      if (name) {
-        store.set('activeArtistName', name);
-        handlers.setView('artists');
-        renderActiveViewOnly('artists');
-      }
-      return;
-    }
-
-    const backArtists = e.target.closest('[data-action="back-artists"]');
-    if (backArtists) {
-      store.set('activeArtistName', null);
-      renderActiveViewOnly('artists');
-      return;
-    }
-
-    const playArtistBtn = e.target.closest('[data-play-artist]');
-    if (playArtistBtn) {
-      const name = playArtistBtn.dataset.playArtist;
-      const { artists: allArtists } = ensureDerived();
-      const ar = allArtists.find((a) => a.name.toLowerCase() === String(name).toLowerCase());
-      if (ar?.tracks.length) {
-        store.set('queue', ar.tracks.map((tr) => tr.id));
-        handlers.playTrack(ar.tracks[0].id, true);
-      }
-      return;
-    }
-
-    const openAlbumBtn = e.target.closest('[data-open-album]');
-    if (openAlbumBtn && !e.target.closest('[data-play-first]')) {
-      store.set('activeAlbumName', openAlbumBtn.dataset.openAlbum);
-      dirtyViews.add('albums');
-      handlers.setView('albums');
-      renderActiveViewOnly('albums');
-      return;
-    }
-
-    const backAlbums = e.target.closest('[data-action="back-albums"]');
-    if (backAlbums) {
-      store.set('activeAlbumName', null);
-      renderActiveViewOnly('albums');
-      return;
-    }
-
-    const playAlbumBtn = e.target.closest('[data-play-album]');
-    if (playAlbumBtn) {
-      const name = playAlbumBtn.dataset.playAlbum;
-      const { albums: allAlbums } = ensureDerived();
-      const al = allAlbums.find((a) => a.name.toLowerCase() === String(name).toLowerCase());
-      if (al?.tracks.length) {
-        store.set('queue', al.tracks.map((tr) => tr.id));
-        handlers.playTrack(al.tracks[0].id, true);
-      }
-      return;
-    }
-
-    const shufAlbumBtn = e.target.closest('[data-shuffle-album]');
-    if (shufAlbumBtn) {
-      const name = shufAlbumBtn.dataset.shuffleAlbum;
-      const { albums: allAlbums } = ensureDerived();
-      const al = allAlbums.find((a) => a.name.toLowerCase() === String(name).toLowerCase());
-      if (al?.tracks.length) {
-        const shuffled = [...al.tracks].sort(() => Math.random() - 0.5).map((tr) => tr.id);
-        store.set('queue', shuffled);
-        store.set('shuffle', true);
-        handlers.playTrack(shuffled[0], true);
-      }
-      return;
-    }
-
-    const shufArtistBtn = e.target.closest('[data-shuffle-artist]');
-    if (shufArtistBtn) {
-      const name = shufArtistBtn.dataset.shuffleArtist;
-      const { artists: allArtists } = ensureDerived();
-      const ar = allArtists.find((a) => a.name.toLowerCase() === String(name).toLowerCase());
-      if (ar?.tracks.length) {
-        const shuffled = [...ar.tracks].sort(() => Math.random() - 0.5).map((tr) => tr.id);
-        store.set('queue', shuffled);
-        store.set('shuffle', true);
-        handlers.playTrack(shuffled[0], true);
-      }
-      return;
-    }
-
     const mixCard = e.target.closest('[data-play-mix]');
     if (mixCard) {
       const mixId = mixCard.dataset.playMix;
@@ -1316,19 +993,27 @@ export function bindViewEvents(handlers) {
     if (demoBtn) { handlers.loadAndPlayDemo(); return; }
 
     const backPlBtn = e.target.closest('[data-action="back-playlists"]');
-    if (backPlBtn) { store.set('activePlaylistId', null); renderActiveViewOnly('playlists'); return; }
+    if (backPlBtn) { router.navigate('#/playlists'); return; }
 
-    const openPl = e.target.closest('[data-open-playlist]');
-    if (openPl) {
-      store.set('activePlaylistId', openPl.dataset.openPlaylist);
-      dirtyViews.add('playlists');
-      handlers.setView('playlists');
+    const playPlBtn = e.target.closest('[data-play-pl]');
+    if (playPlBtn) {
+      const pl = store.get('playlists').find((p) => p.id === playPlBtn.dataset.playPl);
+      if (pl?.trackIds.length) {
+        store.set('queue', [...pl.trackIds]);
+        handlers.playTrack(pl.trackIds[0], true);
+      }
       return;
     }
 
-    const playFirst = e.target.closest('[data-play-first]');
-    if (playFirst) {
-      handlers.playTrack(playFirst.dataset.playFirst);
+    const shufPlBtn = e.target.closest('[data-shuffle-pl]');
+    if (shufPlBtn) {
+      const pl = store.get('playlists').find((p) => p.id === shufPlBtn.dataset.shufflePl);
+      if (pl?.trackIds.length) {
+        const shuffled = [...pl.trackIds].sort(() => Math.random() - 0.5);
+        store.set('queue', shuffled);
+        store.set('shuffle', true);
+        handlers.playTrack(shuffled[0], true);
+      }
       return;
     }
 
@@ -1342,10 +1027,7 @@ export function bindViewEvents(handlers) {
   document.getElementById('sb-playlist-items')?.addEventListener('click', (e) => {
     const openPl = e.target.closest('[data-open-playlist]');
     if (!openPl) return;
-    store.set('activePlaylistId', openPl.dataset.openPlaylist);
-    dirtyViews.add('playlists');
-    handlers.setView('playlists');
-    renderActiveViewOnly('playlists');
+    router.navigate({ name: 'playlist', params: { id: openPl.dataset.openPlaylist } });
   });
 
   viewWrap.addEventListener('keydown', (e) => {
@@ -1393,6 +1075,20 @@ export function bindViewEvents(handlers) {
     }
   });
 
+  // Detail-page identity changes mark their pages dirty
+  bus.on('state:activeAlbumKey', () => dirtyViews.add('album'));
+  bus.on('state:activeArtistName', () => dirtyViews.add('artist'));
+  bus.on('state:activePlaylistId', () => dirtyViews.add('playlists'));
+
+  // Page modules own their interactions
+  bindStatsPageEvents(handlers);
+  bindAlbumPageEvents(handlers);
+  bindArtistPageEvents(handlers);
+  initStatsPage();
+
+  // Shared floating tooltip for [data-tip] (heatmap, charts, chips…)
+  initDataTip(viewWrap);
+
   // Throttled tracks update (bulk import stays 60fps!)
   let renderTimer = null;
   const markAllDirtyAndSchedule = () => {
@@ -1435,4 +1131,59 @@ export function bindViewEvents(handlers) {
     renderActiveViewOnly(store.get('view') || 'home');
     renderSidebar();
   });
+}
+
+/* ═══════════════════════════════════════════════════════════
+   Shared floating tooltip — any element with [data-tip]
+   ═══════════════════════════════════════════════════════════ */
+let tipEl = null;
+
+function ensureTipEl() {
+  if (tipEl) return tipEl;
+  tipEl = document.createElement('div');
+  tipEl.id = 'odine-tip';
+  tipEl.className = 'odine-tip';
+  tipEl.setAttribute('role', 'tooltip', '');
+  tipEl.hidden = true;
+  document.body.appendChild(tipEl);
+  return tipEl;
+}
+
+function showTip(target) {
+  const text = target?.dataset?.tip;
+  if (!text) return;
+  const el = ensureTipEl();
+  el.textContent = text;
+  el.hidden = false;
+  positionTip(target);
+}
+
+function positionTip(target) {
+  if (!tipEl || tipEl.hidden || !target) return;
+  const r = target.getBoundingClientRect();
+  const tw = tipEl.offsetWidth || 120;
+  const th = tipEl.offsetHeight || 28;
+  let x = r.left + r.width / 2 - tw / 2;
+  let y = r.top - th - 8;
+  if (y < 6) y = r.bottom + 8;
+  x = Math.max(6, Math.min(window.innerWidth - tw - 6, x));
+  tipEl.style.left = `${Math.round(x)}px`;
+  tipEl.style.top = `${Math.round(y)}px`;
+}
+
+function hideTip() {
+  if (tipEl) tipEl.hidden = true;
+}
+
+export function initDataTip(scope = document) {
+  if (window.matchMedia('(hover: none)').matches) return;   // touch devices: skip
+  scope.addEventListener('mouseover', (e) => {
+    const t = e.target.closest('[data-tip]');
+    if (t) showTip(t); else hideTip();
+  });
+  scope.addEventListener('mouseout', (e) => {
+    if (e.target.closest('[data-tip]')) hideTip();
+  });
+  scope.addEventListener('scroll', hideTip, { passive: true, capture: true });
+  window.addEventListener('blur', hideTip);
 }

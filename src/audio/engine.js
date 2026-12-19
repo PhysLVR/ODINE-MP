@@ -2,6 +2,7 @@ import { bus } from '../core/eventBus.js';
 import { EqBank } from './dsp/eqNode.js';
 import { NormalizerNode } from './dsp/normalizer.js';
 import { AudioAnalyser } from './dsp/analyser.js';
+import { trackAnalyzer } from './dsp/trackAnalyzer.js';
 
 /**
  * ODINE — Modular Web Audio Engine
@@ -352,18 +353,44 @@ export class AudioEngine {
   }
 
   /**
-   * Smart Crossfade: dynamically shapes fade-out time based on remaining duration and outro energy.
+   * Smart Crossfade: dynamically shapes fade-out time based on analyzed track profile
+   * (when available from the progressive Web Audio analyzer) or live FFT outro energy.
    * Quiet outros transition swiftly; loud endings receive a smooth longer exponential taper.
    */
-  getSmartFadeMs(configuredSeconds = 0) {
+  getSmartFadeMs(configuredSeconds = 0, trackId = null) {
     const baseSec = Math.max(0, Math.min(12, Number(configuredSeconds) || 0));
     if (baseSec <= 0) return { fadeOutMs: 110, fadeInMs: 220 };
-    const energy = this.getEnergyLevel();
-    const factor = energy < 0.14 ? 0.45 : (energy < 0.35 ? 0.78 : 1.0);
+    const profile = trackId ? trackAnalyzer.getProfile(trackId) : null;
+    const energy = profile ? profile.energy : this.getEnergyLevel();
+    const factor = energy < 0.16 ? 0.48 : (energy < 0.36 ? 0.78 : 1.0);
     return {
       fadeOutMs: Math.round(baseSec * 1000 * factor),
-      fadeInMs: Math.round(Math.min(baseSec, 4) * 520)
+      fadeInMs: Math.round(Math.min(baseSec, 4.5) * 520)
     };
+  }
+
+  enqueueAnalysis(trackId, sourceOrGetter) {
+    trackAnalyzer.enqueue(trackId, sourceOrGetter);
+  }
+
+  analyzeTrackNow(trackId, source) {
+    return trackAnalyzer.analyzeNow(trackId, source);
+  }
+
+  getTrackProfile(trackId) {
+    return trackAnalyzer.getProfile(trackId);
+  }
+
+  getAnalyzerStats() {
+    return trackAnalyzer.getStats();
+  }
+
+  setAnalyzerEnabled(enabled) {
+    trackAnalyzer.setEnabled(enabled);
+  }
+
+  clearAnalyzerCache() {
+    trackAnalyzer.clearCache();
   }
 
   getSampleRate() {

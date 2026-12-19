@@ -1,0 +1,99 @@
+name: Deploy ODINE PWA to GitHub Pages
+
+on:
+  push:
+    branches: ["main"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: "pages"
+  cancel-in-progress: false
+
+jobs:
+  validate-and-build:
+    name: Validate PWA & Build Static Site
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Check JavaScript syntax (ES modules & Service Worker)
+        run: |
+          node --check sw.js
+          find src -name "*.js" -print0 | xargs -0 -n1 node --check
+          echo "All JS modules passed syntax validation."
+
+      - name: Validate manifest.webmanifest & SW cache paths
+        run: |
+          node - <<'EOF'
+          const fs = require('fs');
+          const path = require('path');
+
+          const manifest = JSON.parse(fs.readFileSync('manifest.webmanifest', 'utf8'));
+          for (const field of ['name', 'short_name', 'start_url', 'scope', 'display', 'icons']) {
+            if (!manifest[field]) throw new Error(`manifest.webmanifest missing required field: ${field}`);
+          }
+
+          const sw = fs.readFileSync('sw.js', 'utf8');
+          const match = sw.match(/APP_SHELL\s*=\s*\[([\s\S]*?)\];/);
+          if (!match) throw new Error('APP_SHELL array not found in sw.js');
+
+          const entries = [...match[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+          const missing = entries.filter((p) => {
+            if (p === './') return false;
+            return !fs.existsSync(path.join(process.cwd(), p));
+          });
+
+          if (missing.length) {
+            throw new Error(`Missing files referenced in sw.js APP_SHELL:\n${missing.join('\n')}`);
+          }
+          console.log(`Validated manifest.webmanifest and ${entries.length} APP_SHELL entries.`);
+          EOF
+
+      - name: Assemble clean GitHub Pages artifact & version Service Worker
+        run: |
+          rm -rf _site
+          mkdir -p _site
+          cp index.html manifest.webmanifest sw.js _site/
+          cp -r assets styles src _site/
+          touch _site/.nojekyll
+
+          SHORT_SHA="${GITHUB_SHA::7}"
+          node -e "
+            const fs = require('fs');
+            const p = '_site/sw.js';
+            const content = fs.readFileSync(p, 'utf8');
+            const updated = content.replace(
+              /const CACHE_NAME = '[^']+';/,
+              \"const CACHE_NAME = 'odine-shell-${SHORT_SHA}';\"
+            );
+            fs.writeFileSync(p, updated, 'utf8');
+          "
+          echo "Injected cache version: odine-shell-${SHORT_SHA}"
+
+      - name: Upload GitHub Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: "_site"
+
+  deploy:
+    name: Deploy to GitHub Pages
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    needs: validate-and-build
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4

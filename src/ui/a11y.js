@@ -186,7 +186,15 @@ export function showConfirmModal({ title = '', message = '', okText = 'تأیی�
 export function showShortcutsSheet() {
   return showConfirmModal({
     title: 'میانبرهای کیبورد (Keyboard Shortcuts)',
-    message: 'Space: پخش / توقف · ← / →: ۵ ثانیه عقب/جلو · ↑ / ↓: حرکت در لیست ترک‌ها · B: باز/بسته کردن سایدبار · ?: نمایش این راهنما · Esc: بستن مودال‌ها و پنل‌ها',
+    message:
+      'Space / K: پخش و توقف\n' +
+      '← / →: ۵ ثانیه عقب/جلو  ·  J / L: ۱۰ ثانیه عقب/جلو\n' +
+      'N / P یا Shift+←/→: آهنگ بعدی / قبلی\n' +
+      '↑ / ↓: تنظیم صدا ±۵٪  ·  M: قطع/وصل صدا\n' +
+      '0 تا 9: پرش به ۰٪ تا ۹۰٪ آهنگ\n' +
+      'S: تصادفی  ·  R: تکرار  ·  F / H: علاقه‌مندی\n' +
+      'Q: صف پخش  ·  Y: متن آهنگ  ·  O: صفحه در حال پخش  ·  B: سایدبار\n' +
+      '?: نمایش این راهنما  ·  Esc: بستن مودال‌ها و پنل‌ها',
     okText: 'بستن',
     cancelText: 'بستن'
   });

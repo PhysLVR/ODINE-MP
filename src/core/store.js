@@ -6,11 +6,11 @@ import { bus } from './eventBus.js';
  */
 const initialState = {
   // Navigation & UI
-  view: 'home',              // home | songs | albums | artists | playlists | favorites
+  view: 'home',              // home | songs | albums | album | artists | artist | playlists | favorites | stats
+  route: { name: 'home', params: {} },   // mirror of the hash router
   activePlaylistId: null,
   activeArtistName: null,
-  activeAlbumName: null,
-  activeFolder: null,
+  activeAlbumKey: null,      // "<album>::<albumArtist>" — collision-safe identity
   panel: null,               // null | 'lyrics' | 'queue'
   searchQuery: '',
   sortBy: 'title',           // title | artist | album | duration | added
@@ -20,13 +20,14 @@ const initialState = {
   playlists: [],             // { id, name, trackIds, ph }
   favorites: new Set(),      // Set<trackId>
   recentIds: [],             // Array<trackId>
-  playCounts: {},            // Record<trackId, number>
-  playHistory: [],           // Array<{ trackId, ts, duration }>
+  playCounts: {},            // Record<trackId, number> (scrobbles)
+  playHistory: [],           // listening sessions (see core/stats.js)
+  completedCounts: {},       // Record<trackId, number> sessions reaching ≥80%
+  listensByTrack: {},        // Record<trackId, number[]> completion fractions
   artistPhotos: {},          // Record<normalizedArtist, webpDataUrl | null>
 
   // Playback
   queue: [],                 // Array<trackId>
-  queueIndex: -1,
   currentTrackId: null,
   isPlaying: false,
   currentTime: 0,
@@ -54,6 +55,7 @@ const initialState = {
     lyricOffsetMs: 0,
     gapless: true,
     crossfade: 0,
+    progressiveAnalyze: true,
     normalize: false,
     eqEnabled: true,
     eqPreset: 'flat',
@@ -64,6 +66,9 @@ const initialState = {
     lowDataMode: true,
     autoSaveBlobs: false,
     lyricTranslateLang: 'fa',
+    // Listening stats engine options
+    playCountMode: 'standard',  // standard (50%|4min) | lenient (30s) | strict (90%)
+    statsRange: '30d',         // 7d | 30d | 16w | all
     emptyCoverStyle: 'aurora',   // aurora | vinyl | wave | od
     visualizerStyle: 'halo',     // halo | bars | rings | wave
     splitArtists: true,          // split / & feat. into individual artist pages
@@ -92,11 +97,12 @@ export const store = {
     bus.emit(`state:${key}`, value);
   },
 
-  updateSettings(patch) {
+  updateSettings(patch, opts = {}) {
     this.state.settings = { ...this.state.settings, ...patch };
     try {
       localStorage.setItem('odine_settings', JSON.stringify(this.state.settings));
     } catch { /* ignore quota */ }
+    if (opts && opts.silent) return;
     bus.emit('state:settings', this.state.settings);
     bus.emit('settings:changed', this.state.settings);
   },

@@ -16,6 +16,23 @@ html, body {
   -webkit-tap-highlight-color: transparent;
 }
 
+/* Pinch-zoom & double-tap zoom stay off everywhere (native-app feel).
+   The html-level value intersects into every child, so no descendant can
+   re-enable browser zoom; panning & scrolling keep working everywhere.
+   iOS Safari pinch (which ignores user-scalable=no) is additionally
+   blocked by the gesture* guards in main.js. */
+html {
+  touch-action: pan-x pan-y;
+}
+
+/* Shared tactile activation pop for pill menus (category pills, sort
+   segments, artist discography tabs, Now Playing focus segments). */
+@keyframes pillPop {
+  0% { transform: scale(0.9); }
+  55% { transform: scale(1.04); }
+  100% { transform: scale(1); }
+}
+
 /* Re-enable selection strictly for editable fields */
 input, textarea, [contenteditable="true"] {
   -webkit-user-select: text;
@@ -307,14 +324,38 @@ html[data-motion="reduced"] *::after {
   margin-top: 4px;
 }
 
-/* Smooth responsive Now Playing title scaling */
-.np-title {
-  font-size: clamp(22px, 4vw, 28px) !important;
+/* Custom bottom-sheet presentation for confirm/prompt dialogs on mobile */
+@media (max-width: 820px) {
+  .odine-dialog-backdrop {
+    align-items: flex-end;
+    padding: 0;
+  }
+  .odine-dialog-card {
+    width: 100%;
+    border-radius: 22px 22px 0 0;
+    border-bottom: 0;
+    padding: 20px 20px calc(20px + env(safe-area-inset-bottom, 0px));
+  }
+  .odine-dialog-actions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+  }
+  .odine-dialog-actions .btn {
+    width: 100%;
+    min-height: 42px;
+    justify-content: center;
+  }
 }
 
-/* 2px mobile player progress bar */
+/* Keep hidden desktop-side; mobile uses the interactive edge seek-bar in layout.css */
 .pb-mobile-progress {
   display: none;
+}
+
+/* Smooth responsive Now Playing title scaling */
+.np-title {
+  font-size: clamp(20px, 4vw, 28px) !important;
 }
 @media (max-width: 820px) {
   .pb-mobile-progress {
