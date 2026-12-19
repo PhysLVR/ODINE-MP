@@ -48,7 +48,7 @@ jobs:
           const match = sw.match(/APP_SHELL\s*=\s*\[([\s\S]*?)\];/);
           if (!match) throw new Error('APP_SHELL array not found in sw.js');
 
-          const entries = [...match[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+          const entries = [...match[1].matchAll(/["']([^"']+)["']/g)].map((m) => m[1]);
           const missing = entries.filter((p) => {
             if (p === './') return false;
             return !fs.existsSync(path.join(process.cwd(), p));
@@ -78,9 +78,12 @@ jobs:
             const p = '_site/sw.js';
             const content = fs.readFileSync(p, 'utf8');
             const updated = content.replace(
-              /const CACHE_NAME = '[^']+';/,
+              /const CACHE_NAME = [`'\"][^`'\"]+[`'\"];/,
               \"const CACHE_NAME = 'odine-shell-${SHORT_SHA}';\"
             );
+            if (!updated.includes('${SHORT_SHA}')) {
+              throw new Error('CACHE_NAME version injection failed');
+            }
             fs.writeFileSync(p, updated, 'utf8');
           "
           echo "Injected cache version: odine-shell-${SHORT_SHA}"

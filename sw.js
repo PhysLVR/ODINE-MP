@@ -1,4 +1,5 @@
-const CACHE_NAME = "odine-shell-v5";
+const SHELL_PREFIX = "odine-shell-";
+const CACHE_NAME = `${SHELL_PREFIX}v5`;
 const HOSTNAME = self.location.hostname;
 const IS_LOCAL_DEV =
   HOSTNAME === "127.0.0.1" ||
@@ -96,7 +97,9 @@ self.addEventListener("activate", (event) => {
       .then((keys) =>
         Promise.all(
           keys
-            .filter((key) => key !== CACHE_NAME)
+            // Only delete ODINE's own caches. Cache Storage is shared by every
+            // app on the same github.io origin, so other PWAs live here too.
+            .filter((key) => key.startsWith(SHELL_PREFIX) && key !== CACHE_NAME)
             .map((key) => caches.delete(key)),
         ),
       )
