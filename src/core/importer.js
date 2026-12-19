@@ -776,6 +776,11 @@ export async function streamImportEntries(
         imported: imported + batchResults.length,
         skipped,
       });
+      // Phones parse tags on the main thread — yield every 2 files so the UI
+      // stays responsive during big imports.
+      if (isMobileDevice() && i + WORKER_CONCURRENCY < slice.length) {
+        await yieldToBrowser();
+      }
     }
 
     await flushBatch(batchResults);

@@ -10,6 +10,13 @@ import { bus } from '../../core/eventBus.js';
 const CACHE_KEY = 'odine_audio_profiles_v1';
 const MAX_CACHED_PROFILES = 600;
 const WAVEFORM_POINTS = 48;
+// Phones: decode audio at a low sample rate in mono so full-file decode is
+// ~8x cheaper (less RAM and CPU heat). Features only need coarse energy.
+const ANALYSIS_SAMPLE_RATE = 11025;
+const MAX_QUEUE = 2;
+const IS_MOBILE =
+  typeof navigator !== 'undefined' &&
+  /android|iphone|ipad|ipod|mobile/i.test(navigator.userAgent || '');
 
 class TrackAnalyzer {
   constructor() {
@@ -53,6 +60,14 @@ class TrackAnalyzer {
 
   _getDecodeCtx() {
     if (this._decodeCtx) return this._decodeCtx;
+    // OfflineAudioContext does not open the audio output device and lets us
+    // pick a low resample rate. decodeAudioData resamples to that rate.
+    const OfflineCtx =
+      window.OfflineAudioContext || window.webkitOfflineAudioContext;
+    if (OfflineCtx) {
+      this._decodeCtx = new OfflineCtx(1, 1, ANALYSIS_SAMPLE_RATE);
+      return this._decodeCtx;
+    }
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) return null;
     this._decodeCtx = new AudioCtx();
@@ -98,6 +113,12 @@ class TrackAnalyzer {
     const getSource = typeof sourceOrGetter === 'function'
       ? sourceOrGetter
       : () => sourceOrGetter;
+    // Drop stale jobs when the user skips tracks quickly, so the analyzer
+    // never piles up work and keeps the phone busy.
+    while (this._queue.length >= MAX_QUEUE) {
+      const dropped = this._queue.shift();
+      if (dropped) this._queuedIds.delete(dropped.trackId);
+    }
     this._queuedIds.add(trackId);
     this._queue.push({ trackId, getSource });
     bus.emit('analyzer:updated', this.getStats());
@@ -131,6 +152,11 @@ class TrackAnalyzer {
     if (!this._enabled || this._running || this._queue.length === 0) return;
     const run = () => {
       if (!this._enabled || this._running || this._queue.length === 0) return;
+      // Do not burn CPU while the app is in the background (installed PWA)
+      if (typeof document !== 'undefined' && document.hidden) {
+        setTimeout(() => this._scheduleNext(), 2000);
+        return;
+      }
       this._processOne();
     };
     if (typeof requestIdleCallback === 'function') {
@@ -164,7 +190,7 @@ class TrackAnalyzer {
       this._running = false;
       bus.emit('analyzer:updated', this.getStats());
       if (this._queue.length > 0 && this._enabled) {
-        setTimeout(() => this._scheduleNext(), 450);
+        setTimeout(() => this._scheduleNext(), IS_MOBILE ? 1200 : 450);
       }
     }
   }

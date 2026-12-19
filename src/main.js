@@ -62,6 +62,7 @@ const memoryBlobs = new Map();
 let activeImportController = null;
 let activeScanController = null;
 let forceClassicFolder = false;
+let importingLibrary = false;
 let importHideTimer = null;
 
 function setImportProgressUI({ open, done = 0, total = 0, text = null }) {
@@ -131,6 +132,7 @@ async function runStreamingImport(entries, { dirHandle = null } = {}) {
     }
   };
   setImportProgressUI({ open: true, done: 0, total: entries.length });
+  importingLibrary = true;
   try {
     const result = await streamImportEntries(entries, {
       existingTracks: store.get("tracks"),
@@ -179,6 +181,13 @@ async function runStreamingImport(entries, { dirHandle = null } = {}) {
     showToast(importMsg("importFailed"));
   } finally {
     flushPendingTracks();
+    importingLibrary = false;
+    // Run the (now light) track analysis once the import is done, not during it.
+    const curId = store.get("currentTrackId");
+    const curBlob = curId ? memoryBlobs.get(curId) : null;
+    if (curId && curBlob && store.get("settings").progressiveAnalyze !== false) {
+      audioEngine.enqueueAnalysis(curId, curBlob);
+    }
     if (activeImportController === controller) {
       activeImportController = null;
       importHideTimer = setTimeout(
@@ -581,7 +590,7 @@ async function commitTrackLoad(track, trackId, autoplay, reqId) {
     fadeOutMs,
     fadeInMs,
   });
-  if (s.progressiveAnalyze !== false) {
+  if (s.progressiveAnalyze !== false && !importingLibrary) {
     audioEngine.enqueueAnalysis(trackId, blob);
   }
 }
