@@ -48,6 +48,7 @@ import { stats } from "./core/stats.js";
 import { initBatchLyricsModal } from "./ui/batchLyricsModal.js";
 import { router } from "./core/router.js";
 import { multiSelect } from "./ui/multiSelect.js";
+import { initPwaInstall } from "./pwa.js";
 
 /**
  * ODINE — Application Bootstrap & Orchestrator
@@ -1839,7 +1840,8 @@ async function boot() {
 
   renderViews();
 
-  // 8. Register Service Worker for offline PWA
+  // 8. PWA install prompt + Service Worker for offline use
+  initPwaInstall();
   if ("serviceWorker" in navigator && location.protocol !== "file:") {
     navigator.serviceWorker.register("./sw.js").catch(() => {});
   }

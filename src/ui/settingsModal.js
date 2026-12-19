@@ -9,6 +9,7 @@ import { inspectLibraryHandles, requestLibraryWritePermission } from '../core/im
 import { WALLPAPERS, applyWallpaper, saveCustomWallpaper, hasCustomWallpaper } from './wallpapers.js';
 import { EQ_FREQUENCIES, EQ_PRESETS } from '../audio/dsp/eqNode.js';
 import { setArtistPhotosBulk } from '../core/artistPhotos.js';
+import { getInstallState, promptInstall, onInstallChange, isIOSDevice } from '../pwa.js';
 
 /**
  * ODINE — Horizontal Tabbed Settings Modal
@@ -186,10 +187,51 @@ export function initSettingsModal() {
     });
   });
 
+  // ── PWA Install ──
+  const installBtn = document.getElementById('btn-install-app');
+  const installStatus = document.getElementById('set-install-status');
+  const renderInstallState = () => {
+    if (!installStatus || !installBtn) return;
+    const { installed, canPrompt } = getInstallState();
+    installStatus.classList.remove('is-ok', 'is-warn');
+    if (installed) {
+      installStatus.textContent = t('settings.installInstalled');
+      installStatus.classList.add('is-ok');
+      installBtn.disabled = true;
+    } else if (isIOSDevice()) {
+      installStatus.textContent = t('settings.installIos');
+      installBtn.disabled = true;
+    } else if (canPrompt) {
+      installStatus.textContent = t('settings.installReady');
+      installStatus.classList.add('is-ok');
+      installBtn.disabled = false;
+    } else {
+      installStatus.textContent = `${t('settings.installUnavailable')} ${t('settings.installGuide')}`;
+      installStatus.classList.add('is-warn');
+      installBtn.disabled = false;
+    }
+  };
+  installBtn?.addEventListener('click', async () => {
+    const res = await promptInstall();
+    if (res.outcome === 'accepted') {
+      showToast(t('settings.installInstalled'));
+    } else if (res.outcome === 'dismissed') {
+      showToast(t('settings.installDismissed'));
+    } else if (res.outcome === 'unavailable') {
+      showToast(t('settings.installUnavailable'));
+    } else if (res.outcome === 'error') {
+      showToast(t('settings.installFailed'));
+    }
+    renderInstallState();
+  });
+  onInstallChange(renderInstallState);
+  renderInstallState();
+
   const open = (trigger) => {
     returnFocus = trigger || null;
     modal.classList.add('open');
     refreshPermStatus();
+    renderInstallState();
     const closeBtn = modal.querySelector('[data-action="close-settings"]');
     if (closeBtn) closeBtn.focus();
   };

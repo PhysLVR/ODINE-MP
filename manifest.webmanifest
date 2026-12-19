@@ -5,9 +5,10 @@
   "description": "Minimal, high-precision local-first music player with synced lyrics and modular Web Audio DSP.",
   "lang": "fa",
   "dir": "rtl",
-  "start_url": "./index.html",
+  "start_url": "./",
   "scope": "./",
   "display": "standalone",
+  "display_override": ["standalone", "minimal-ui"],
   "orientation": "any",
   "background_color": "#0b0e14",
   "theme_color": "#121620",
@@ -31,25 +32,19 @@
       "sizes": "512x512",
       "type": "image/png",
       "purpose": "maskable"
-    },
-    {
-      "src": "./assets/logo-mark.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any"
     }
   ],
   "shortcuts": [
     {
       "name": "All songs",
       "short_name": "Songs",
-      "url": "./index.html#/songs",
+      "url": "./#/songs",
       "icons": [{ "src": "./assets/icons/icon-192.png", "sizes": "192x192" }]
     },
     {
       "name": "Listening stats",
       "short_name": "Stats",
-      "url": "./index.html#/stats",
+      "url": "./#/stats",
       "icons": [{ "src": "./assets/icons/icon-192.png", "sizes": "192x192" }]
     }
   ]

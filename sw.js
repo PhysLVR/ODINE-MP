@@ -1,4 +1,4 @@
-const CACHE_NAME = "odine-shell-v3";
+const CACHE_NAME = "odine-shell-v4";
 const HOSTNAME = self.location.hostname;
 const IS_LOCAL_DEV =
   HOSTNAME === "127.0.0.1" ||
@@ -31,6 +31,7 @@ const APP_SHELL = [
   "./styles/pages.css",
   "./styles/miniPlayer.css",
   "./src/main.js",
+  "./src/pwa.js",
   "./src/core/eventBus.js",
   "./src/core/store.js",
   "./src/core/utils.js",

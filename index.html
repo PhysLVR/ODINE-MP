@@ -15,6 +15,10 @@
     />
     <meta name="color-scheme" content="dark light" />
     <meta name="theme-color" content="#141419" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="ODINE" />
     <meta
       name="description"
       content="ODINE — Minimal, high-precision client-side PWA music player with embedded synced lyrics and modular Web Audio DSP."
@@ -235,7 +239,20 @@
       }
     </style>
 
+    <script>
+      // Capture the install prompt early (it can fire before the app module loads)
+      window.addEventListener("beforeinstallprompt", function (e) {
+        e.preventDefault();
+        window.__odineInstallPrompt = e;
+      });
+    </script>
     <link rel="icon" type="image/svg+xml" href="./assets/logo-mark.svg" />
+    <link
+      rel="icon"
+      type="image/png"
+      sizes="192x192"
+      href="./assets/icons/icon-192.png"
+    />
     <link
       rel="apple-touch-icon"
       href="./assets/icons/apple-touch-icon-180.png"
@@ -3389,6 +3406,30 @@
                 <h3 class="set-pane-title" data-i18n="settings.library">
                   Library &amp; PWA
                 </h3>
+              </div>
+              <div class="set-row set-row-stack">
+                <div class="set-perm-head">
+                  <div>
+                    <span class="set-name" data-i18n="settings.installTitle"
+                      >Install ODINE as an app</span
+                    >
+                    <p class="set-desc" data-i18n="settings.installDesc">
+                      Install ODINE on this device so it opens like a native
+                      app from the app drawer.
+                    </p>
+                  </div>
+                  <button class="btn btn-primary" id="btn-install-app" type="button">
+                    <svg class="icon" aria-hidden="true">
+                      <use href="#i-embed" />
+                    </svg>
+                    <span data-i18n="settings.installBtn">Install app</span>
+                  </button>
+                </div>
+                <p
+                  class="set-perm-status"
+                  id="set-install-status"
+                  aria-live="polite"
+                ></p>
               </div>
               <div class="set-row">
                 <div>
