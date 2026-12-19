@@ -124,9 +124,11 @@ a.card, a.card-round, .st-bar-row, .art-disco-card, .art-rel-row, .alb-disco-row
 }
 .st-range-btn:hover { color: var(--text); }
 .st-range-btn.active {
-  color: var(--on-accent);
-  background: var(--accent);
-  box-shadow: var(--elev-1);
+  color: var(--seg-active-text);
+  background: var(--seg-active-bg);
+  border-color: var(--seg-active-border);
+  box-shadow: var(--seg-active-shadow);
+  font-weight: 600;
 }
 .st-range-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
@@ -769,11 +771,12 @@ a.card, a.card-round, .st-bar-row, .art-disco-card, .art-rel-row, .alb-disco-row
               transform 0.18s var(--ease-spring);
 }
 .alb-sort-btn:hover { color: var(--text); }
-.alb-sort-btn:active { transform: scale(0.92); }
+.alb-sort-btn:active { transform: scale(0.95); }
 .alb-sort-btn.active {
-  animation: pillPop 0.32s var(--ease-spring);
-  color: var(--on-accent);
-  background: var(--accent);
+  color: var(--seg-active-text);
+  background: var(--seg-active-bg);
+  box-shadow: var(--seg-active-shadow);
+  font-weight: 600;
 }
 
 .alb-table { display: flex; flex-direction: column; }
@@ -1124,11 +1127,12 @@ a.card, a.card-round, .st-bar-row, .art-disco-card, .art-rel-row, .alb-disco-row
   opacity: 0.78;
 }
 .art-tab:hover { color: var(--text); }
-.art-tab:active { transform: scale(0.92); }
+.art-tab:active { transform: scale(0.95); }
 .art-tab.active {
-  animation: pillPop 0.32s var(--ease-spring);
-  color: var(--on-accent);
-  background: var(--accent);
+  color: var(--seg-active-text);
+  background: var(--seg-active-bg);
+  box-shadow: var(--seg-active-shadow);
+  font-weight: 600;
 }
 .art-tab.active b {
   color: inherit;
@@ -1406,5 +1410,5 @@ html[data-motion="reduced"] .dc-seg {
   transition: color 0.16s ease, background-color 0.2s ease;
 }
 .pcm-seg button:hover { color: var(--text); }
-.pcm-seg button.active { color: var(--on-accent); background: var(--accent); }
+.pcm-seg button.active { color: var(--seg-active-text); background: var(--seg-active-bg); box-shadow: var(--seg-active-shadow); font-weight: 600; }
 .pcm-seg button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }

@@ -1,7 +1,7 @@
 import { store } from '../core/store.js';
 import { bus } from '../core/eventBus.js';
 import { formatTime, escapeHtml, splitArtistsList } from '../core/utils.js';
-import { sanitizeImageUrl } from './icons.js';
+import { sanitizeImageUrl, getEmptyCoverMarkup } from './icons.js';
 import { t } from '../i18n/index.js';
 import { audioEngine } from '../audio/engine.js';
 import { router, albumKeyOf } from '../core/router.js';
@@ -133,44 +133,6 @@ export function initPlayerBar(handlers) {
   let bgTimer = null;
   let mediaSessionTimer = null;
 
-  const getEmptyCoverMarkup = (track) => {
-    const style = store.get('settings').emptyCoverStyle || 'aurora';
-    if (style === 'vinyl') {
-      return `<div class="np-empty-emblem" aria-hidden="true"><div class="np-empty-disc"><div class="np-empty-hub"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg></div></div></div>`;
-    }
-    if (style === 'wave') {
-      return `<div class="np-empty-emblem" aria-hidden="true"><div class="np-empty-wave"><span></span><span></span><span></span><span></span><span></span><span></span><span></span><span></span></div></div>`;
-    }
-    if (style === 'od' || style === 'monogram') {
-      const fmt = (track?.format || 'AUDIO').toUpperCase();
-      return `<div class="np-empty-emblem" aria-hidden="true"><div class="np-empty-od">
-        <svg viewBox="0 0 180 180" fill="none" aria-hidden="true">
-          <defs>
-            <linearGradient id="od-g1" x1="20" y1="20" x2="160" y2="160" gradientUnits="userSpaceOnUse">
-              <stop offset="0%" stop-color="currentColor" stop-opacity="0.95"/>
-              <stop offset="100%" stop-color="currentColor" stop-opacity="0.45"/>
-            </linearGradient>
-          </defs>
-          <circle cx="90" cy="90" r="76" stroke="currentColor" stroke-opacity="0.08" stroke-width="1"/>
-          <circle cx="90" cy="90" r="64" stroke="currentColor" stroke-opacity="0.12" stroke-width="1.2" stroke-dasharray="3 5"/>
-          <circle cx="90" cy="90" r="52" stroke="currentColor" stroke-opacity="0.1" stroke-width="1"/>
-          <circle cx="70" cy="90" r="26" stroke="url(#od-g1)" stroke-width="8.5"/>
-          <circle cx="70" cy="90" r="5" fill="currentColor" fill-opacity="0.82"/>
-          <path d="M98 64 L98 116 L111 116 C127 116 138 105 138 90 C138 75 127 64 111 64 Z" stroke="url(#od-g1)" stroke-width="8.5" stroke-linejoin="round" fill="none"/>
-          <rect x="46" y="132" width="3" height="10" rx="1.5" fill="currentColor" fill-opacity="0.35"/>
-          <rect x="53" y="128" width="3" height="18" rx="1.5" fill="currentColor" fill-opacity="0.55"/>
-          <rect x="60" y="133" width="3" height="8" rx="1.5" fill="currentColor" fill-opacity="0.4"/>
-          <rect x="117" y="133" width="3" height="8" rx="1.5" fill="currentColor" fill-opacity="0.4"/>
-          <rect x="124" y="128" width="3" height="18" rx="1.5" fill="currentColor" fill-opacity="0.55"/>
-          <rect x="131" y="132" width="3" height="10" rx="1.5" fill="currentColor" fill-opacity="0.35"/>
-        </svg>
-        <span class="np-empty-tag">${fmt}</span>
-      </div></div>`;
-    }
-    // Default: 'aurora'
-    return `<div class="np-empty-emblem" aria-hidden="true"><div class="np-empty-aurora"><div class="np-empty-aurora-ring"><div class="np-empty-aurora-core"></div></div></div></div>`;
-  };
-
   const npFavBtn = document.getElementById('np-fav-btn');
   const applyTrackDom = (track, isFav) => {
     const safeCover = sanitizeImageUrl(track?.cover);
@@ -179,7 +141,7 @@ export function initPlayerBar(handlers) {
     if (pbArtist) pbArtist.textContent = track ? track.artist : t('app.tagline');
     if (pbCover) {
       pbCover.className = `art ph-${Number(track?.ph) || 1}${hasCover ? '' : ' is-empty'}`;
-      pbCover.innerHTML = hasCover ? `<img src="${escapeHtml(safeCover)}" alt="" decoding="async">` : '';
+      pbCover.innerHTML = hasCover ? `<img src="${escapeHtml(safeCover)}" alt="" decoding="async">` : getEmptyCoverMarkup(track, { compact: true });
     }
     if (pbFav) {
       pbFav.setAttribute('aria-pressed', String(isFav));

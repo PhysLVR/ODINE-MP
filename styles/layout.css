@@ -710,7 +710,8 @@ html[dir="rtl"] :is(.pb-title, .pb-artist, .t-title, .t-album).is-overflowing {
    animate smoothly (display:none toggles can never transition). The drawer
    surface is opaque so the dimmed content behind never bleeds through. */
 @media (max-width: 1024px) {
-  .sidebar {
+  .sidebar,
+  .sidebar.collapsed {
     display: flex;
     position: fixed;
     top: 56px;
@@ -719,6 +720,9 @@ html[dir="rtl"] :is(.pb-title, .pb-artist, .t-title, .t-album).is-overflowing {
     width: 248px;
     max-width: 84vw;
     padding: 16px 8px 24px;
+    border-inline-end-width: 1px;
+    overflow-y: auto;
+    overflow-x: hidden;
     background: var(--bg-2);
     opacity: 0;
     visibility: hidden;
@@ -728,11 +732,17 @@ html[dir="rtl"] :is(.pb-title, .pb-artist, .t-title, .t-album).is-overflowing {
     transition: transform 0.36s var(--ease-spring), opacity 0.26s ease,
                 visibility 0s linear 0.36s, box-shadow 0.3s ease;
   }
-  html[dir="rtl"] .sidebar {
+  html[dir="rtl"] .sidebar,
+  html[dir="rtl"] .sidebar.collapsed {
     transform: translate3d(112%, 0, 0);
   }
   html[dir="rtl"] .sidebar.open-mobile,
-  .sidebar.open-mobile {
+  html[dir="rtl"] .sidebar.collapsed.open-mobile,
+  .sidebar.open-mobile,
+  .sidebar.collapsed.open-mobile {
+    width: 248px;
+    padding: 16px 8px 24px;
+    border-inline-end-width: 1px;
     opacity: 1;
     visibility: visible;
     pointer-events: auto;

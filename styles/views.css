@@ -1133,9 +1133,11 @@ html[dir="rtl"] .np-meta .np-sub.is-overflowing {
 .eq-chip:hover { background: var(--panel-2); color: var(--text); }
 .eq-chip:active { transform: scale(0.95); }
 .eq-chip.active {
-  background: var(--accent);
-  border-color: transparent;
-  color: var(--on-accent);
+  background: var(--seg-active-bg);
+  border-color: var(--seg-active-border);
+  box-shadow: var(--seg-active-shadow);
+  color: var(--seg-active-text);
+  font-weight: 600;
 }
 .eq-bank {
   display: grid;
@@ -1240,8 +1242,9 @@ html[dir="rtl"] .np-meta .np-sub.is-overflowing {
     inset-inline-start: 3px;
     width: calc((100% - 6px) / 3);
     border-radius: var(--r-pill);
-    background: var(--accent);
-    box-shadow: 0 3px 12px color-mix(in srgb, var(--accent) 40%, transparent);
+    background: var(--seg-active-bg);
+    border: 1px solid var(--seg-active-border);
+    box-shadow: var(--seg-active-shadow);
     transform: translate3d(calc(var(--np-tab-idx, 0) * 100%), 0, 0);
     transition: transform 0.36s cubic-bezier(0.22, 1, 0.36, 1);
     pointer-events: none;
@@ -1267,7 +1270,7 @@ html[dir="rtl"] .np-meta .np-sub.is-overflowing {
   }
   .np-mob-tab:active { transform: scale(0.94); }
   .np-mob-tab.active {
-    color: var(--on-accent);
+    color: var(--seg-active-text);
     font-weight: 600;
   }
 
@@ -1282,10 +1285,20 @@ html[dir="rtl"] .np-meta .np-sub.is-overflowing {
       transform: translate3d(0, 0, 0) scale(1);
     }
   }
-  .np[data-np-tab="cover"] .np-left,
   .np[data-np-tab="lyrics"] .np-lyrics,
   .np[data-np-tab="queue"] .np-queue-pane {
-    animation: npPaneIn 0.36s cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: npPaneIn 0.34s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+  .np-left-morph-ghost {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  .np-left-morph-ghost .np-cover-wrap {
+    width: 100% !important;
+    height: 100% !important;
+    max-width: 100% !important;
+    margin: 0 !important;
   }
   html[data-motion="reduced"] .np-mob-tabs::before {
     transition: none;
@@ -1724,6 +1737,18 @@ html[dir="rtl"] .np-meta .np-sub.is-overflowing {
   justify-content: center;
   overflow: hidden;
   direction: ltr; /* Physical left/right geometry stays symmetrical in RTL & LTR */
+  touch-action: pan-y;
+  cursor: grab;
+}
+.hc-stage.is-dragging {
+  cursor: grabbing;
+}
+.hc-stage.is-dragging .hc-card {
+  transition: none !important;
+}
+.hc-stage.is-dragging .hc-scrim,
+.hc-stage.is-dragging .hc-overlay {
+  transition: opacity 0.12s ease !important;
 }
 
 .hc-card {
@@ -1977,9 +2002,10 @@ html[dir="rtl"] .np-meta .np-sub.is-overflowing {
 }
 .cat-pill.active {
   animation: pillPop 0.32s var(--ease-spring);
-  background: var(--accent);
-  border-color: var(--accent);
-  color: var(--on-accent);
+  background: var(--seg-active-bg);
+  border-color: var(--seg-active-border);
+  box-shadow: var(--seg-active-shadow);
+  color: var(--seg-active-text);
   font-weight: 600;
 }
 
@@ -2227,7 +2253,7 @@ html[dir="rtl"] .np-meta .np-sub.is-overflowing {
   transition: background-color 0.18s var(--ease-out), color 0.18s var(--ease-out), transform 0.14s ease;
 }
 .view-mode-btn:hover { color: var(--text); }
-.view-mode-btn.active { background: var(--accent); color: var(--on-accent); }
+.view-mode-btn.active { background: var(--seg-active-bg); color: var(--seg-active-text); box-shadow: var(--seg-active-shadow); }
 .view-mode-btn .icon { width: 15px; height: 15px; }
 
 .songs-collage-grid {

@@ -398,24 +398,26 @@
                 <svg class="icon i-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="10" height="11" rx="1.5"/><rect x="15" y="3" width="6" height="6" rx="1.5"/><rect x="15" y="11" width="6" height="10" rx="1.5"/><rect x="3" y="16" width="10" height="5" rx="1.5"/></svg>
               </button>
             </div>
-            <span class="select-wrap" id="songs-sort-wrap">
-              <select class="select" id="songs-sort-select" aria-label="Sort">
-                <option value="title" data-i18n="views.sortTitle">عنوان</option>
-                <option value="artist" data-i18n="views.sortArtist">هنرمند</option>
-                <option value="album" data-i18n="views.sortAlbum">آلبوم</option>
-                <option value="duration" data-i18n="views.sortDuration">مدت زمان</option>
-                <option value="added" data-i18n="views.sortAdded">جدیدترین</option>
-              </select>
-              <svg class="icon" aria-hidden="true"><use href="#i-chev-down"/></svg>
-            </span>
-            <div class="tm-zoom-ctrl is-collapsed" id="tm-zoom-wrap" role="group" aria-label="Zoom" aria-hidden="true">
-              <button class="tm-zoom-btn" id="tm-zoom-out" type="button" title="Zoom out" aria-label="Zoom out">
-                <svg class="icon i-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/></svg>
-              </button>
-              <span class="tm-zoom-val t-num" id="tm-zoom-label">3</span>
-              <button class="tm-zoom-btn" id="tm-zoom-in" type="button" title="Zoom in" aria-label="Zoom in">
-                <svg class="icon i-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-              </button>
+            <div class="songs-morph-pill" id="songs-morph-pill" data-mode="sort">
+              <span class="select-wrap" id="songs-sort-wrap">
+                <select class="select" id="songs-sort-select" aria-label="Sort">
+                  <option value="title" data-i18n="views.sortTitle">عنوان</option>
+                  <option value="artist" data-i18n="views.sortArtist">هنرمند</option>
+                  <option value="album" data-i18n="views.sortAlbum">آلبوم</option>
+                  <option value="duration" data-i18n="views.sortDuration">مدت زمان</option>
+                  <option value="added" data-i18n="views.sortAdded">جدیدترین</option>
+                </select>
+                <svg class="icon" aria-hidden="true"><use href="#i-chev-down"/></svg>
+              </span>
+              <div class="tm-zoom-ctrl" id="tm-zoom-wrap" role="group" aria-label="Zoom" aria-hidden="true">
+                <button class="tm-zoom-btn" id="tm-zoom-out" type="button" title="Zoom out" aria-label="Zoom out">
+                  <svg class="icon i-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                </button>
+                <span class="tm-zoom-val t-num" id="tm-zoom-label">3</span>
+                <button class="tm-zoom-btn" id="tm-zoom-in" type="button" title="Zoom in" aria-label="Zoom in">
+                  <svg class="icon i-14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+                </button>
+              </div>
             </div>
             <button class="btn" type="button" data-action="shuffle-all">
               <svg class="icon" aria-hidden="true"><use href="#i-shuffle"/></svg>

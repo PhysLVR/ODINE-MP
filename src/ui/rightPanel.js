@@ -5,6 +5,7 @@ import { escapeHtml, formatTime } from '../core/utils.js';
 import { icon, renderArt } from './icons.js';
 import { audioEngine } from '../audio/engine.js';
 import { computeMusicalGaps, isBlankLyricLine } from '../lyrics/controller.js';
+import { multiSelect } from './multiSelect.js';
 
 /**
  * ODINE — Right Panel Controller (Synced Lyrics + Queue with Drag Reorder)
@@ -317,6 +318,7 @@ export function renderQueue() {
   hosts.forEach((h) => { h.innerHTML = html; });
   const footText = `${t('views.trackCount', { count: items.length })} · ${formatTime(totalSec, useFa)}`;
   foots.forEach((f) => { f.textContent = footText; });
+  multiSelect.refreshDomSelection();
 }
 
 export function patchQueueCurrent(currentId) {
@@ -416,10 +418,20 @@ export function initRightPanel(handlers) {
     });
   });
 
-  // Queue interactions (click to play + drag reorder) — shared by desktop sidebar & mobile Now Playing
+  // Queue interactions (click to play + smooth FLIP animated drag reorder) — shared by desktop sidebar & mobile Now Playing
   const bindQueueHost = (queueHost) => {
     if (!queueHost) return;
     let dragIdx = -1;
+    let dropBefore = true;
+    let lastOverRow = null;
+
+    const clearIndicators = () => {
+      queueHost.querySelectorAll('.q-drop-before, .q-drop-after').forEach((el) => {
+        el.classList.remove('q-drop-before', 'q-drop-after');
+      });
+      lastOverRow = null;
+    };
+
     queueHost.addEventListener('click', (e) => {
       const row = e.target.closest('.q-row[data-track-id]');
       if (row && !e.target.closest('.q-grip')) {
@@ -430,26 +442,80 @@ export function initRightPanel(handlers) {
       const row = e.target.closest('.q-row');
       if (!row) return;
       dragIdx = Number(row.dataset.qIdx);
-      row.classList.add('dragging');
+      if (e.dataTransfer) {
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', String(dragIdx));
+      }
+      requestAnimationFrame(() => row.classList.add('dragging'));
     });
-    queueHost.addEventListener('dragend', (e) => {
-      const row = e.target.closest('.q-row');
-      if (row) row.classList.remove('dragging');
+    queueHost.addEventListener('dragend', () => {
+      queueHost.querySelectorAll('.q-row.dragging').forEach((el) => el.classList.remove('dragging'));
+      clearIndicators();
       dragIdx = -1;
     });
     queueHost.addEventListener('dragover', (e) => {
       e.preventDefault();
+      if (dragIdx === -1) return;
+      const row = e.target.closest('.q-row');
+      if (!row) return;
+      const rect = row.getBoundingClientRect();
+      const before = e.clientY < rect.top + rect.height * 0.5;
+      if (lastOverRow === row && dropBefore === before) return;
+      clearIndicators();
+      lastOverRow = row;
+      dropBefore = before;
+      if (Number(row.dataset.qIdx) !== dragIdx) {
+        row.classList.add(before ? 'q-drop-before' : 'q-drop-after');
+      }
+    });
+    queueHost.addEventListener('dragleave', (e) => {
+      if (!queueHost.contains(e.relatedTarget)) clearIndicators();
     });
     queueHost.addEventListener('drop', (e) => {
       e.preventDefault();
       const row = e.target.closest('.q-row');
+      clearIndicators();
       if (!row || dragIdx === -1) return;
-      const dropIdx = Number(row.dataset.qIdx);
-      if (dragIdx === dropIdx) return;
+      let targetIdx = Number(row.dataset.qIdx);
+      if (!dropBefore) targetIdx += 1;
+      if (dragIdx < targetIdx) targetIdx -= 1;
+      if (dragIdx === targetIdx) return;
+
+      // Capture FLIP starting positions
+      const firstRects = new Map();
+      queueHost.querySelectorAll('.q-row[data-track-id]').forEach((el) => {
+        firstRects.set(el.dataset.trackId, el.getBoundingClientRect().top);
+      });
+
       const q = [...store.get('queue')];
+      if (dragIdx < 0 || dragIdx >= q.length) return;
+      const clampedTarget = Math.max(0, Math.min(q.length - 1, targetIdx));
       const [moved] = q.splice(dragIdx, 1);
-      q.splice(dropIdx, 0, moved);
+      q.splice(clampedTarget, 0, moved);
       store.set('queue', q);
+
+      // Animate rows smoothly into their new positions
+      if (document.documentElement.dataset.motion !== 'reduced') {
+        requestAnimationFrame(() => {
+          queueHost.querySelectorAll('.q-row[data-track-id]').forEach((el) => {
+            const oldTop = firstRects.get(el.dataset.trackId);
+            if (oldTop === undefined) return;
+            const dy = oldTop - el.getBoundingClientRect().top;
+            if (Math.abs(dy) < 0.5) return;
+            el.style.transition = 'none';
+            el.style.transform = `translate3d(0, ${dy}px, 0)`;
+            requestAnimationFrame(() => {
+              el.style.transition = 'transform 240ms cubic-bezier(0.22, 1, 0.36, 1)';
+              el.style.transform = 'translate3d(0, 0, 0)';
+              setTimeout(() => {
+                el.style.transition = '';
+                el.style.transform = '';
+              }, 260);
+            });
+          });
+        });
+      }
+      dragIdx = -1;
     });
   };
   bindQueueHost(document.getElementById('queue-list'));

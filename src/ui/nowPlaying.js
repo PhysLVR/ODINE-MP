@@ -246,8 +246,98 @@ export function initNowPlaying() {
   const TAB_ORDER = { cover: 0, lyrics: 1, queue: 2 };
   let currentNpTab = 'cover';
 
+  const npLeft = np?.querySelector('.np-left');
+  const npMeta = np?.querySelector('.np-meta');
+  const npStage = np?.querySelector('.np-stage');
+  const npProgress = np?.querySelector('.np-progress');
+  const npControls = np?.querySelector('.np-controls');
+  const npFooter = np?.querySelector('.np-footer');
+  let activeGhost = null;
+  let activeAnims = [];
+
+  const cleanupTabMorph = () => {
+    activeAnims.forEach((a) => { try { a.cancel(); } catch {} });
+    activeAnims = [];
+    if (activeGhost) {
+      activeGhost.remove();
+      activeGhost = null;
+    }
+  };
+
+  const makeLeftGhost = (rect) => {
+    if (!npLeft || !rect || rect.height === 0) return null;
+    const ghost = npLeft.cloneNode(true);
+    ghost.className = 'np-left np-left-morph-ghost';
+    ghost.setAttribute('aria-hidden', 'true');
+    ghost.style.position = 'fixed';
+    ghost.style.left = `${rect.left}px`;
+    ghost.style.top = `${rect.top}px`;
+    ghost.style.width = `${rect.width}px`;
+    ghost.style.height = `${rect.height}px`;
+    ghost.style.margin = '0';
+    ghost.style.padding = '0';
+    ghost.style.pointerEvents = 'none';
+    ghost.style.zIndex = '65';
+    ghost.style.transformOrigin = 'center center';
+    ghost.style.willChange = 'transform, opacity';
+
+    // Copy live visualizer canvas pixels onto the cloned canvas so it exits intact
+    const srcCanvas = npLeft.querySelector('canvas');
+    const dstCanvas = ghost.querySelector('canvas');
+    if (srcCanvas && dstCanvas && srcCanvas.width > 0 && srcCanvas.height > 0) {
+      dstCanvas.width = srcCanvas.width;
+      dstCanvas.height = srcCanvas.height;
+      const ctx = dstCanvas.getContext('2d');
+      if (ctx) {
+        try { ctx.drawImage(srcCanvas, 0, 0); } catch {}
+      }
+    }
+    np.appendChild(ghost);
+    return ghost;
+  };
+
+  const flipElement = (el, prevRect, easing, duration, extraKeyframes = null) => {
+    if (!el || !prevRect || prevRect.height === 0 || !el.animate) return;
+    const nextRect = el.getBoundingClientRect();
+    if (!nextRect || nextRect.height === 0) return;
+    const dx = prevRect.left - nextRect.left;
+    const dy = prevRect.top - nextRect.top;
+    if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return;
+    const anim = el.animate(
+      extraKeyframes || [
+        { transform: `translate3d(${dx}px, ${dy}px, 0)` },
+        { transform: 'translate3d(0, 0, 0)' }
+      ],
+      { duration, easing, fill: 'none' }
+    );
+    activeAnims.push(anim);
+  };
+
   const setNpTab = (tabName = 'cover') => {
     const valid = tabName === 'lyrics' || tabName === 'queue' ? tabName : 'cover';
+    const prevTab = currentNpTab;
+    const isMobile = window.innerWidth <= 820;
+    const reduced = document.documentElement.dataset.motion === 'reduced' ||
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const shouldMorph = Boolean(
+      np && isMobile && !reduced && prevTab !== valid &&
+      (prevTab === 'cover' || valid === 'cover')
+    );
+
+    cleanupTabMorph();
+
+    const leavingCover = shouldMorph && prevTab === 'cover' && valid !== 'cover';
+    const enteringCover = shouldMorph && prevTab !== 'cover' && valid === 'cover';
+
+    const leftBefore = leavingCover ? npLeft?.getBoundingClientRect() : null;
+    const metaBefore = shouldMorph ? npMeta?.getBoundingClientRect() : null;
+    const progressBefore = shouldMorph ? npProgress?.getBoundingClientRect() : null;
+    const controlsBefore = shouldMorph ? npControls?.getBoundingClientRect() : null;
+
+    if (leavingCover && leftBefore) {
+      activeGhost = makeLeftGhost(leftBefore);
+    }
+
     currentNpTab = valid;
     if (np) np.dataset.npTab = valid;
     if (mobTabsWrap) mobTabsWrap.style.setProperty('--np-tab-idx', String(TAB_ORDER[valid] ?? 0));
@@ -256,6 +346,56 @@ export function initNowPlaying() {
       btn.classList.toggle('active', active);
       btn.setAttribute('aria-selected', String(active));
     });
+
+    if (shouldMorph) {
+      const duration = 430;
+      const easing = 'cubic-bezier(0.22, 1, 0.36, 1)';
+
+      // Morph shared elements (title/artist, seekbar, transport) between old & new positions
+      flipElement(npMeta, metaBefore, easing, duration);
+      flipElement(npProgress, progressBefore, easing, duration);
+      flipElement(npControls, controlsBefore, easing, duration);
+
+      if (leavingCover) {
+        // Cover + visualizer travel smoothly upward and exit the top edge
+        if (activeGhost && activeGhost.animate) {
+          const exitY = -(leftBefore.bottom + 44);
+          const anim = activeGhost.animate([
+            { transform: 'translate3d(0, 0, 0) scale(1)', opacity: 1 },
+            { transform: `translate3d(0, ${exitY}px, 0) scale(0.92)`, opacity: 0 }
+          ], { duration, easing, fill: 'forwards' });
+          activeAnims.push(anim);
+          anim.onfinish = () => {
+            if (activeGhost) { activeGhost.remove(); activeGhost = null; }
+          };
+        }
+        // Fade incoming stage (Lyrics / Queue) softly into place
+        if (npStage?.animate) {
+          activeAnims.push(npStage.animate([
+            { opacity: 0, transform: 'translate3d(0, 18px, 0)' },
+            { opacity: 1, transform: 'translate3d(0, 0, 0)' }
+          ], { duration: 360, delay: 70, easing, fill: 'both' }));
+        }
+      } else if (enteringCover) {
+        // Cover + visualizer glide back down from above the top edge into the hero slot
+        if (npLeft?.animate) {
+          const leftAfter = npLeft.getBoundingClientRect();
+          const enterY = -(leftAfter.bottom + 44);
+          activeAnims.push(npLeft.animate([
+            { transform: `translate3d(0, ${enterY}px, 0) scale(0.92)`, opacity: 0 },
+            { transform: 'translate3d(0, 0, 0) scale(1)', opacity: 1 }
+          ], { duration, easing, fill: 'none' }));
+        }
+        // Soft fade-in for the cover footer (volume & quick actions)
+        if (npFooter?.animate) {
+          activeAnims.push(npFooter.animate([
+            { opacity: 0 },
+            { opacity: 1 }
+          ], { duration: 300, delay: 80, easing, fill: 'both' }));
+        }
+      }
+    }
+
     if (valid === 'lyrics') {
       requestAnimationFrame(() => {
         updateActiveLyricHighlight(document.getElementById('np-lyrics'), store.get('activeLyricIndex'), true);

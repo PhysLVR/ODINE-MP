@@ -66,6 +66,10 @@ jobs:
           mkdir -p _site
           cp index.html manifest.webmanifest sw.js _site/
           cp -r assets styles src _site/
+          # Exclude source maps and strip sourceMappingURL comments from Pages artifact
+          find _site -name '*.map' -type f -delete
+          find _site -type f \( -name '*.js' -o -name '*.mjs' -o -name '*.css' \) -exec sed -i -E \
+            '/^[[:space:]]*\/\/#[[:space:]]*sourceMappingURL=/d; /^[[:space:]]*\/\*#[[:space:]]*sourceMappingURL=[^*]*\*\/[[:space:]]*$/d' {} +
           touch _site/.nojekyll
 
           SHORT_SHA="${GITHUB_SHA::7}"

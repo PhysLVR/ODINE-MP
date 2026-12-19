@@ -28,12 +28,14 @@ import { initAudioLab } from './ui/audioDrawer.js';
 import { initSettingsModal } from './ui/settingsModal.js';
 import { initMiniPlayer } from './ui/miniPlayer.js';
 import { initCustomSelects, refreshCustomSelectLabels } from './ui/customSelect.js';
+import { initSlidingPills } from './ui/slidingPills.js';
 import { showToast } from './ui/toast.js';
 import { showPromptModal, showConfirmModal, showShortcutsSheet } from './ui/a11y.js';
 import { loadArtistPhotoCache } from './core/artistPhotos.js';
 import { stats } from './core/stats.js';
 import { initBatchLyricsModal } from './ui/batchLyricsModal.js';
 import { router } from './core/router.js';
+import { multiSelect } from './ui/multiSelect.js';
 
 /**
  * ODINE — Application Bootstrap & Orchestrator
@@ -810,6 +812,8 @@ async function boot() {
   initRightPanel(handlers);
   bindViewEvents(handlers);
   initCustomSelects();
+  initSlidingPills();
+  multiSelect.init();
   bus.on('i18n:changed', refreshCustomSelectLabels);
 
   // 6. Wire topnav, sidebar & mobile bottom nav actions
@@ -1090,9 +1094,16 @@ async function boot() {
     store.set('isPlaying', false);
   });
   bus.on('audio:error', () => {
+    const el = audioEngine.audio;
+    const err = el?.error;
+    // Ignore benign aborts (e.g. rapid track switching) or empty released src
+    if (!el?.getAttribute('src') || err?.code === 1) return;
     store.set('isPlaying', false);
     stats.finishSession('skip');
-    showToast(t('toasts.audioError') || 'خطا در پخش یا رمزگشایی فایل صوتی');
+    if (err?.code === 3) showToast(t('toasts.audioDecodeError'));
+    else if (err?.code === 4) showToast(t('toasts.audioUnsupported'));
+    else if (err?.code === 2) showToast(t('toasts.audioNetworkError'));
+    else showToast(t('toasts.audioError'));
   });
   bus.on('audio:ended', () => {
     stats.finishSession('ended');
@@ -1149,6 +1160,10 @@ async function boot() {
         <svg class="icon" aria-hidden="true"><use href="#i-lyrics"/></svg>
         <span>${t('table.editLyrics')}</span>
       </button>
+      <button class="ctx-item" type="button" data-ctx="select">
+        <svg class="icon" aria-hidden="true"><use href="#i-check"/></svg>
+        <span>${t('select.menuSelect')}</span>
+      </button>
       ${plItemsHtml}
       <div class="ctx-sep"></div>
       <button class="ctx-item danger" type="button" data-ctx="remove">
@@ -1188,6 +1203,11 @@ async function boot() {
       await toggleFavorite(trackId);
     } else if (action === 'lyrics') {
       lyricsStudio.open(trackId);
+    } else if (action === 'select') {
+      const curRoute = store.get('route');
+      const scope = ctxMenu.dataset.scope || (curRoute?.name === 'playlist' ? 'playlist' : 'library');
+      const scopePlId = scope === 'playlist' ? (curRoute?.params?.id || null) : null;
+      multiSelect.enter(trackId, scope, scopePlId);
     } else if (action === 'add-pl' && plId) {
       const pls = store.get('playlists') || [];
       const target = pls.find((p) => p.id === plId);
@@ -1219,6 +1239,21 @@ async function boot() {
     e.preventDefault();
     const trackEl = e.target.closest('[data-track-id]');
     if (trackEl?.dataset.trackId) {
+      const isTouchOnly = window.matchMedia?.('(hover: none) and (pointer: coarse)').matches;
+      const scope = trackEl.closest('#queue-list, #np-queue-list')
+        ? 'queue'
+        : (store.get('route')?.name === 'playlist' ? 'playlist' : 'library');
+      // On touch devices, merge long-press / contextmenu directly into the unified floating multi-select bar
+      if (isTouchOnly) {
+        closeCtxMenu();
+        multiSelect.enter(
+          trackEl.dataset.trackId,
+          scope,
+          scope === 'playlist' ? (store.get('route')?.params?.id || null) : null
+        );
+        return;
+      }
+      if (ctxMenu) ctxMenu.dataset.scope = scope;
       openTrackCtxMenu(trackEl.dataset.trackId, e.clientX, e.clientY);
     } else {
       closeCtxMenu();
@@ -1255,6 +1290,7 @@ async function boot() {
 
     if (e.key === 'Escape') {
       if (ctxMenu?.classList.contains('open')) { closeCtxMenu(); return; }
+      if (multiSelect.active) { multiSelect.exit(); return; }
       if (sidebarEl?.classList.contains('open-mobile')) { closeMobileSidebar(); return; }
       if (lyricsStudio.isOpen()) { lyricsStudio.close(); return; }
       if (audioLab.isOpen()) { audioLab.close(); return; }

@@ -1,6 +1,7 @@
 import { store } from '../core/store.js';
 import { bus } from '../core/eventBus.js';
 import { setLocale, setPersianDigits, t } from '../i18n/index.js';
+import { getEmptyCoverMarkup } from './icons.js';
 import { audioEngine } from '../audio/engine.js';
 import { db } from '../storage/db.js';
 import { showToast } from './toast.js';
@@ -246,9 +247,20 @@ export function initSettingsModal() {
     root.dataset.accent = e.target.value;
   });
 
+  const refreshAllEmptyCovers = () => {
+    const curId = store.get('currentTrackId');
+    const curTrack = curId ? (store.get('tracks') || []).find((tr) => tr.id === curId) : null;
+    const npMarkup = getEmptyCoverMarkup(curTrack);
+    const compactMarkup = getEmptyCoverMarkup(curTrack, { compact: true });
+    document.querySelectorAll('.art.is-empty').forEach((el) => {
+      if (el.classList.contains('np-cover-ghost')) return;
+      el.innerHTML = el.classList.contains('np-cover') ? npMarkup : compactMarkup;
+    });
+  };
   emptyCoverSel?.addEventListener('change', (e) => {
     store.updateSettings({ emptyCoverStyle: e.target.value });
     root.dataset.emptyCover = e.target.value;
+    refreshAllEmptyCovers();
   });
 
   motionSw?.addEventListener('click', () => {
@@ -406,6 +418,7 @@ export function initSettingsModal() {
     store.updateSettings({ emptyCoverStyle: btn.dataset.coverStyle });
     root.dataset.emptyCover = btn.dataset.coverStyle;
     syncPreviewCards();
+    refreshAllEmptyCovers();
   });
   vizGrid?.addEventListener('click', (e) => {
     const btn = e.target.closest('[data-viz-style]');

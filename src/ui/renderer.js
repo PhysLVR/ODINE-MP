@@ -11,6 +11,10 @@ import { stats } from '../core/stats.js';
 import { renderStatsPage, bindStatsPageEvents, initStatsPage } from './pages/statsPage.js';
 import { renderAlbumPage, bindAlbumPageEvents } from './pages/albumPage.js';
 import { renderArtistPage, bindArtistPageEvents } from './pages/artistPage.js';
+import { multiSelect } from './multiSelect.js';
+import { exportPlaylistJson, exportPlaylistM3u8, parsePlaylistText, matchEntriesToLibrary } from '../core/playlistIO.js';
+import { db } from '../storage/db.js';
+import { showToast } from './toast.js';
 
 /**
  * ODINE — High-Performance View Renderer
@@ -165,6 +169,8 @@ function getCarouselOffset(idx, activeIdx, total) {
   return 'hidden';
 }
 
+let suppressHcClickUntil = 0;
+
 function updateCarouselOffsets() {
   const stage = document.getElementById('hc-stage');
   if (!stage) return;
@@ -174,7 +180,182 @@ function updateCarouselOffsets() {
   carouselIndex = ((carouselIndex % total) + total) % total;
   cards.forEach((card, i) => {
     card.dataset.offset = getCarouselOffset(i, carouselIndex, total);
+    card.style.transform = '';
+    card.style.opacity = '';
+    card.style.zIndex = '';
   });
+}
+
+function getCircularDiff(idx, activeIdx, total) {
+  let diff = idx - activeIdx;
+  if (total >= 3) {
+    if (diff > total / 2) diff -= total;
+    if (diff < -total / 2) diff += total;
+  }
+  return diff;
+}
+
+function lerpStop(absPos, stops) {
+  if (absPos <= 0) return stops[0];
+  if (absPos <= 1) return stops[0] + (stops[1] - stops[0]) * absPos;
+  if (absPos <= 2) return stops[1] + (stops[2] - stops[1]) * (absPos - 1);
+  if (absPos <= 3) return stops[2] + (stops[3] - stops[2]) * (absPos - 2);
+  return stops[3];
+}
+
+function applyCarouselDragFrame(stage, dx) {
+  const cards = stage.querySelectorAll('.hc-card');
+  const total = cards.length;
+  if (total <= 1) return;
+
+  const refCard = stage.querySelector('.hc-card[data-offset="0"]') || cards[0];
+  const cardW = refCard?.offsetWidth || 260;
+  const dragSpan = Math.max(120, cardW * 0.62);
+  const maxSteps = Math.min(2, total - 1);
+  const rawProgress = dx / dragSpan;
+  const progress = Math.max(-maxSteps, Math.min(maxSteps, rawProgress));
+
+  cards.forEach((card, i) => {
+    const diff = getCircularDiff(i, carouselIndex, total);
+    const pos = diff + progress;
+    const absPos = Math.abs(pos);
+
+    if (absPos >= 3.05) {
+      card.style.opacity = '0';
+      card.style.zIndex = '1';
+      card.style.transform = `translate3d(${pos < 0 ? -104 : 104}%, 0, 0) scale(0.62)`;
+      return;
+    }
+
+    const xPct = (pos < 0 ? -1 : 1) * lerpStop(absPos, [0, 44, 80, 104]);
+    const scale = lerpStop(absPos, [1, 0.84, 0.71, 0.62]);
+    const opacity = lerpStop(absPos, [1, 0.78, 0.44, 0]);
+    const zIndex = Math.max(1, 5 - Math.round(absPos));
+
+    card.style.transform = `translate3d(${xPct}%, 0, 0) scale(${scale})`;
+    card.style.opacity = String(opacity);
+    card.style.zIndex = String(zIndex);
+  });
+}
+
+function bindCarouselSwipe(stageRoot) {
+  let dragging = false;
+  let axis = null; // 'x' | 'y' | null
+  let activeStage = null;
+  let startX = 0;
+  let startY = 0;
+  let lastX = 0;
+  let lastT = 0;
+  let velocityX = 0;
+  let rafId = 0;
+  let pendingDx = 0;
+
+  const scheduleFrame = (stage, dx) => {
+    pendingDx = dx;
+    if (rafId) return;
+    rafId = requestAnimationFrame(() => {
+      rafId = 0;
+      if (activeStage) applyCarouselDragFrame(stage, pendingDx);
+    });
+  };
+
+  const endGesture = () => {
+    if (!dragging) return;
+    const stage = activeStage;
+    const wasHorizontal = axis === 'x';
+    const dx = lastX - startX;
+    const vx = velocityX;
+
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+
+    dragging = false;
+    axis = null;
+    activeStage = null;
+
+    if (stage) {
+      stage.classList.remove('is-dragging');
+      if (wasHorizontal) {
+        const cards = stage.querySelectorAll('.hc-card');
+        const total = cards.length;
+        const refCard = stage.querySelector('.hc-card[data-offset="0"]') || cards[0];
+        const cardW = refCard?.offsetWidth || 260;
+        const dragSpan = Math.max(120, cardW * 0.62);
+        const distThreshold = dragSpan * 0.26;
+        const flickThreshold = 0.32; // px/ms
+
+        let deltaIdx = 0;
+        if (total > 1) {
+          if (Math.abs(dx) > dragSpan * 1.15) {
+            deltaIdx = -Math.round(dx / dragSpan);
+          } else if (dx <= -distThreshold || vx <= -flickThreshold) {
+            deltaIdx = 1;
+          } else if (dx >= distThreshold || vx >= flickThreshold) {
+            deltaIdx = -1;
+          }
+        }
+
+        if (deltaIdx !== 0) {
+          carouselIndex += deltaIdx;
+        }
+        updateCarouselOffsets();
+        if (Math.abs(dx) > 8) {
+          suppressHcClickUntil = Date.now() + 260;
+        }
+      }
+    }
+  };
+
+  stageRoot.addEventListener('touchstart', (e) => {
+    if (e.touches.length !== 1) return;
+    const stage = e.target.closest('#hc-stage');
+    if (!stage) return;
+    const t0 = e.touches[0];
+    dragging = true;
+    axis = null;
+    activeStage = stage;
+    startX = lastX = t0.clientX;
+    startY = t0.clientY;
+    lastT = performance.now();
+    velocityX = 0;
+  }, { passive: true });
+
+  stageRoot.addEventListener('touchmove', (e) => {
+    if (!dragging || !activeStage || e.touches.length !== 1) return;
+    const touch = e.touches[0];
+    const dx = touch.clientX - startX;
+    const dy = touch.clientY - startY;
+
+    if (!axis) {
+      if (Math.abs(dx) < 6 && Math.abs(dy) < 6) return;
+      axis = Math.abs(dx) >= Math.abs(dy) ? 'x' : 'y';
+      if (axis === 'x') {
+        activeStage.classList.add('is-dragging');
+      } else {
+        dragging = false;
+        activeStage = null;
+        return;
+      }
+    }
+
+    if (axis === 'x') {
+      e.preventDefault();
+      const now = performance.now();
+      const dt = now - lastT;
+      if (dt > 0) {
+        const instV = (touch.clientX - lastX) / dt;
+        velocityX = velocityX * 0.4 + instV * 0.6;
+      }
+      lastX = touch.clientX;
+      lastT = now;
+      scheduleFrame(activeStage, dx);
+    }
+  }, { passive: false });
+
+  stageRoot.addEventListener('touchend', endGesture, { passive: true });
+  stageRoot.addEventListener('touchcancel', endGesture, { passive: true });
 }
 
 function renderArtistLinks(rawArtist = '') {
@@ -317,9 +498,6 @@ function renderEmptyState() {
         </button>
         <button class="btn empty-hero-btn" type="button" data-action="import-files">
           ${icon('i-plus')}${escapeHtml(t('nav.importFiles'))}
-        </button>
-        <button class="btn empty-hero-btn ghost" type="button" data-action="play-demo">
-          ${icon('i-play')}${escapeHtml(t('views.playDemo'))}
         </button>
       </div>
     </div>
@@ -573,16 +751,51 @@ function renderActiveViewOnly(viewName = store.get('view') || 'home') {
     document.getElementById('songs-vm-list')?.classList.toggle('active', mode === 'list');
     document.getElementById('songs-vm-collage')?.classList.toggle('active', mode === 'collage');
     document.getElementById('songs-vm-treemap')?.classList.toggle('active', mode === 'treemap');
+    const morphPill = document.getElementById('songs-morph-pill');
     const sortWrap = document.getElementById('songs-sort-wrap');
     const zoomWrap = document.getElementById('tm-zoom-wrap');
     const isTm = mode === 'treemap';
-    if (sortWrap) {
-      sortWrap.classList.toggle('is-collapsed', isTm);
-      sortWrap.setAttribute('aria-hidden', String(isTm));
-    }
-    if (zoomWrap) {
-      zoomWrap.classList.toggle('is-collapsed', !isTm);
-      zoomWrap.setAttribute('aria-hidden', String(!isTm));
+    if (sortWrap) sortWrap.setAttribute('aria-hidden', String(isTm));
+    if (zoomWrap) zoomWrap.setAttribute('aria-hidden', String(!isTm));
+    if (morphPill) {
+      const nextMode = isTm ? 'treemap' : 'sort';
+      const prevMode = morphPill.dataset.mode;
+      const targetChild = isTm ? zoomWrap : sortWrap;
+      const measureChildW = (el) => {
+        if (!el) return 0;
+        const prevPos = el.style.position;
+        const prevW = el.style.width;
+        el.style.position = 'relative';
+        el.style.width = 'max-content';
+        const raw = el.getBoundingClientRect().width;
+        el.style.position = prevPos;
+        el.style.width = prevW;
+        return raw > 20 ? Math.ceil(raw) + 2 : 0; // +2 for 1px borders; ignore hidden 0-width reads
+      };
+
+      if (prevMode !== nextMode) {
+        const startW = morphPill.getBoundingClientRect().width;
+        morphPill.dataset.mode = nextMode;
+        const endW = measureChildW(targetChild);
+        if (startW > 20 && endW > 20 && Math.abs(endW - startW) > 0.5) {
+          morphPill.style.width = `${Math.round(startW)}px`;
+          void morphPill.offsetWidth;
+          requestAnimationFrame(() => {
+            morphPill.style.width = `${endW}px`;
+          });
+        } else if (endW > 20) {
+          morphPill.style.width = `${endW}px`;
+        } else {
+          // Hidden view on initial boot: never pin a collapsed 2px width
+          morphPill.style.width = '';
+        }
+      } else {
+        const curW = morphPill.getBoundingClientRect().width;
+        if (curW <= 20 || !morphPill.style.width) {
+          const w = measureChildW(targetChild);
+          morphPill.style.width = w > 20 ? `${w}px` : '';
+        }
+      }
     }
     if (mode === 'collage' && host) {
       if (!filtered.length) {
@@ -786,6 +999,8 @@ function renderActiveViewOnly(viewName = store.get('view') || 'home') {
             <div class="pld-actions">
               <button class="btn btn-primary" type="button" data-play-pl="${escapeHtml(activePl.id)}">${icon('i-play')}<span>${escapeHtml(t('player.play'))}</span></button>
               <button class="btn" type="button" data-shuffle-pl="${escapeHtml(activePl.id)}">${icon('i-shuffle')}<span>${escapeHtml(t('views.shuffleAll'))}</span></button>
+              <button class="btn" type="button" data-action="export-pl-m3u8" data-pl-id="${escapeHtml(activePl.id)}"><span>M3U8</span></button>
+              <button class="btn" type="button" data-action="export-pl-json" data-pl-id="${escapeHtml(activePl.id)}"><span>JSON</span></button>
               <button class="btn" type="button" data-action="rename-playlist" data-pl-id="${escapeHtml(activePl.id)}">${icon('i-sliders')}<span>${escapeHtml(t('playlist.rename'))}</span></button>
               <button class="btn danger ghost" type="button" data-action="delete-playlist" data-pl-id="${escapeHtml(activePl.id)}">${icon('i-trash')}<span>${escapeHtml(t('playlist.delete'))}</span></button>
             </div>
@@ -793,18 +1008,23 @@ function renderActiveViewOnly(viewName = store.get('view') || 'home') {
           <div id="playlist-table-host"></div>
         `;
         renderChunkedTable(document.getElementById('playlist-table-host'), 'songs', plTracks, activePl.name);
-      } else if (playlists.length) {
-        plBody.innerHTML = `<div class="card-grid">${playlists.map((pl) => `
-          <a class="card" href="${router.playlistHref(pl.id)}">
-            <div class="card-art art ph-${pl.ph || 2}">
-              <button class="play-fab" type="button" data-play-first="${escapeHtml(pl.trackIds[0] || '')}" aria-label="${escapeHtml(t('player.play'))}">${icon('i-play')}</button>
-            </div>
-            <p class="card-title ell">${escapeHtml(pl.name)}</p>
-            <p class="card-sub ell t-num">${escapeHtml(t('views.trackCount', { count: pl.trackIds.length }))}</p>
-          </a>
-        `).join('')}</div>`;
       } else {
-        plBody.innerHTML = renderEmptyState();
+        const importBar = `
+          <div class="pl-import-bar" style="display:flex;justify-content:flex-end;margin-bottom:14px;">
+            <button class="btn" type="button" data-action="import-playlist">${icon('i-plus')}<span>${escapeHtml(t('select.importPlaylist'))} (JSON / M3U / PLS / TXT)</span></button>
+          </div>
+        `;
+        plBody.innerHTML = importBar + (playlists.length
+          ? `<div class="card-grid">${playlists.map((pl) => `
+            <a class="card" href="${router.playlistHref(pl.id)}">
+              <div class="card-art art ph-${pl.ph || 2}">
+                <button class="play-fab" type="button" data-play-first="${escapeHtml(pl.trackIds[0] || '')}" aria-label="${escapeHtml(t('player.play'))}">${icon('i-play')}</button>
+              </div>
+              <p class="card-title ell">${escapeHtml(pl.name)}</p>
+              <p class="card-sub ell t-num">${escapeHtml(t('views.trackCount', { count: pl.trackIds.length }))}</p>
+            </a>
+          `).join('')}</div>`
+          : renderEmptyState());
       }
     }
   } else if (viewName === 'favorites') {
@@ -890,6 +1110,8 @@ export function bindViewEvents(handlers) {
   const viewWrap = document.querySelector('.view-wrap');
   if (!viewWrap) return;
 
+  bindCarouselSwipe(viewWrap);
+
   // Progressive chunk loader on scroll (keeps 450+ song tables buttery smooth)
   viewWrap.addEventListener('scroll', () => {
     const active = store.get('view');
@@ -923,6 +1145,7 @@ export function bindViewEvents(handlers) {
 
     const hcPlay = e.target.closest('[data-hc-play]');
     if (hcPlay) {
+      if (Date.now() < suppressHcClickUntil) { e.preventDefault(); e.stopPropagation(); return; }
       e.stopPropagation();
       handlers.playTrack(hcPlay.dataset.hcPlay);
       return;
@@ -930,6 +1153,7 @@ export function bindViewEvents(handlers) {
 
     const hcCard = e.target.closest('.hc-card[data-hc-idx]');
     if (hcCard) {
+      if (Date.now() < suppressHcClickUntil) { e.preventDefault(); e.stopPropagation(); return; }
       const idx = Number(hcCard.dataset.hcIdx);
       if (hcCard.dataset.offset === '0') {
         handlers.playTrack(hcCard.dataset.hcTrack);
@@ -989,8 +1213,59 @@ export function bindViewEvents(handlers) {
     const importBtn = e.target.closest('[data-action="import-files"]');
     if (importBtn) { handlers.openFilePicker(); return; }
 
-    const demoBtn = e.target.closest('[data-action="play-demo"]');
-    if (demoBtn) { handlers.loadAndPlayDemo(); return; }
+    const exportJsonBtn = e.target.closest('[data-action="export-pl-json"]');
+    if (exportJsonBtn) {
+      const pl = store.get('playlists').find((p) => p.id === exportJsonBtn.dataset.plId);
+      if (pl) {
+        exportPlaylistJson(pl, store.get('tracks') || []);
+        showToast(t('select.exportedJson', { name: pl.name }));
+      }
+      return;
+    }
+
+    const exportM3uBtn = e.target.closest('[data-action="export-pl-m3u8"]');
+    if (exportM3uBtn) {
+      const pl = store.get('playlists').find((p) => p.id === exportM3uBtn.dataset.plId);
+      if (pl) {
+        exportPlaylistM3u8(pl, store.get('tracks') || []);
+        showToast(t('select.exportedM3u8', { name: pl.name }));
+      }
+      return;
+    }
+
+    const importPlBtn = e.target.closest('[data-action="import-playlist"]');
+    if (importPlBtn) {
+      let inp = document.getElementById('pl-import-input');
+      if (!inp) {
+        inp = document.createElement('input');
+        inp.type = 'file';
+        inp.id = 'pl-import-input';
+        inp.accept = '.json,.m3u,.m3u8,.pls,.txt,.csv';
+        inp.hidden = true;
+        document.body.appendChild(inp);
+        inp.addEventListener('change', async () => {
+          const file = inp.files?.[0];
+          inp.value = '';
+          if (!file) return;
+          const raw = await file.text();
+          const fallbackName = file.name.replace(/\.[^.]+$/, '') || 'Imported Playlist';
+          const parsed = parsePlaylistText(raw, fallbackName);
+          const { trackIds, matchedCount, totalEntries } = matchEntriesToLibrary(parsed.entries, store.get('tracks') || []);
+          const newPl = {
+            id: `pl_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+            name: parsed.name || fallbackName,
+            trackIds,
+            ph: (Math.floor(Math.random() * 6) + 1),
+            createdAt: Date.now()
+          };
+          await db.savePlaylist(newPl);
+          store.set('playlists', [...(store.get('playlists') || []), newPl]);
+          showToast(t('select.importedPlaylist', { name: newPl.name, matched: matchedCount, total: totalEntries }));
+        });
+      }
+      inp.click();
+      return;
+    }
 
     const backPlBtn = e.target.closest('[data-action="back-playlists"]');
     if (backPlBtn) { router.navigate('#/playlists'); return; }
@@ -1019,7 +1294,36 @@ export function bindViewEvents(handlers) {
 
     const trackEl = e.target.closest('[data-track-id]');
     if (trackEl) {
-      handlers.playTrack(trackEl.dataset.trackId);
+      const clickedId = trackEl.dataset.trackId;
+      const curView = store.get('view');
+      let listIds = null;
+
+      // Build full queue from the active list so clicking any song queues the whole list
+      if (curView === 'songs' && !trackEl.closest('.alb-table-body, .art-top-list, #playlist-table-host')) {
+        const allFiltered = ensureDerived().filtered || [];
+        if (allFiltered.length) listIds = allFiltered.map((tr) => tr.id);
+      } else if (curView === 'favorites') {
+        const favs = store.get('favorites');
+        const favList = (ensureDerived().filtered || []).filter((tr) => favs.has(tr.id));
+        if (favList.length) listIds = favList.map((tr) => tr.id);
+      } else if (curView === 'playlists' && store.get('activePlaylistId')) {
+        const pl = store.get('playlists').find((p) => p.id === store.get('activePlaylistId'));
+        if (pl?.trackIds?.length) listIds = [...pl.trackIds];
+      }
+
+      if (!listIds) {
+        const listRoot = trackEl.closest('.t-body, .alb-table-body, .art-top-list, .songs-collage, .fib-grid, .track-list') || viewWrap;
+        const rows = Array.from(listRoot.querySelectorAll('[data-track-id]')).map((el) => el.dataset.trackId).filter(Boolean);
+        const unique = [...new Set(rows)];
+        if (unique.length > 1) listIds = unique;
+      }
+
+      if (listIds && listIds.length) {
+        const curQ = store.get('queue') || [];
+        const sameQueue = curQ.length === listIds.length && curQ.every((id, i) => id === listIds[i]);
+        if (!sameQueue) store.set('queue', listIds);
+      }
+      handlers.playTrack(clickedId);
     }
   });
 

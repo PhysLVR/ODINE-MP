@@ -25,12 +25,75 @@ html {
   touch-action: pan-x pan-y;
 }
 
-/* Shared tactile activation pop for pill menus (category pills, sort
-   segments, artist discography tabs, Now Playing focus segments). */
+/* Shared tactile activation pop for standalone chips. */
 @keyframes pillPop {
   0% { transform: scale(0.9); }
   55% { transform: scale(1.04); }
   100% { transform: scale(1); }
+}
+
+/* Shared horizontal sliding indicator for segmented pill switches
+   (excludes standalone selectable chips like .cat-pill and .eq-chip). */
+.art-disco-tabs,
+.alb-sort,
+.st-range,
+.pcm-seg,
+.view-mode-switch,
+.art-res-toggle {
+  position: relative;
+  isolation: isolate;
+}
+.art-disco-tabs > .art-tab,
+.alb-sort > .alb-sort-btn,
+.st-range > .st-range-btn,
+.pcm-seg > button,
+.view-mode-switch > .view-mode-btn,
+.art-res-toggle > .art-res-btn {
+  position: relative;
+  z-index: 1;
+}
+.seg-pill-thumb {
+  position: absolute;
+  top: 0;
+  left: 0;
+  border-radius: var(--r-pill);
+  background: var(--seg-active-bg, var(--panel));
+  border: 1px solid var(--seg-active-border, var(--border-2));
+  box-shadow: var(--seg-active-shadow, var(--elev-1));
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0;
+  transform: translate3d(0, 0, 0);
+  transition:
+    transform 0.32s var(--ease-spring),
+    width 0.32s var(--ease-spring),
+    height 0.28s var(--ease-spring),
+    opacity 0.16s ease;
+  will-change: transform, width;
+}
+.seg-pill-thumb.is-ready {
+  opacity: 1;
+}
+.seg-pill-thumb.no-anim {
+  transition: none !important;
+}
+.art-res-toggle > .seg-pill-thumb {
+  border-radius: var(--r-sm);
+}
+.has-seg-thumb > .active,
+.has-seg-thumb > [aria-selected="true"],
+.has-seg-thumb > [aria-pressed="true"] {
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  animation: none !important;
+  color: var(--seg-active-text, var(--text));
+}
+html[data-motion="reduced"] .seg-pill-thumb {
+  transition: none !important;
+}
+@media (prefers-reduced-motion: reduce) {
+  .seg-pill-thumb { transition: none !important; }
 }
 
 /* Re-enable selection strictly for editable fields */
@@ -169,8 +232,15 @@ html[dir="rtl"] .icon-dir {
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
   overflow: hidden;
 }
-.art.is-empty:not(.np-cover):not(.np-cover-ghost)::after,
-.art:not(:has(img)):not(.np-cover):not(.np-cover-ghost)::after {
+.art.is-empty {
+  background:
+    radial-gradient(circle at 22% 18%, color-mix(in srgb, var(--accent) 26%, transparent), transparent 54%),
+    radial-gradient(circle at 80% 84%, color-mix(in srgb, var(--ph-a, var(--ph-1a)) 160%, white 12%), transparent 56%),
+    linear-gradient(145deg, color-mix(in srgb, var(--ph-a, var(--ph-1a)) 118%, #000 0%), var(--ph-b, var(--ph-1b)));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1);
+}
+.art.is-empty:not(.np-cover):not(.np-cover-ghost):not(:has(.np-empty-emblem))::after,
+.art:not(:has(img)):not(.np-cover):not(.np-cover-ghost):not(:has(.np-empty-emblem))::after {
   content: '';
   position: absolute;
   inset: 0;

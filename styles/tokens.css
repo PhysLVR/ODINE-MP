@@ -109,6 +109,10 @@ html[data-theme="dark"] {
   --elev-3: 0 28px 68px rgba(0, 0, 0, 0.6);
   --accent: #14968c;
   --teal: #14968c;
+  --seg-active-bg: #2a3142;
+  --seg-active-border: rgba(255, 255, 255, 0.12);
+  --seg-active-shadow: 0 1px 3px rgba(0, 0, 0, 0.32);
+  --seg-active-text: var(--text);
 }
 html[data-theme="dark"][data-accent="indigo"]  { --accent: #6366f1; --on-accent: #ffffff; }
 html[data-theme="dark"][data-accent="slate"]   { --accent: #94a3b8; --on-accent: #0b0e14; }
@@ -138,6 +142,10 @@ html[data-theme="light"] {
   --elev-2: 0 8px 24px rgba(23, 23, 28, 0.12);
   --elev-3: 0 24px 64px rgba(23, 23, 28, 0.22);
   --accent: #4f46e5;
+  --seg-active-bg: #ffffff;
+  --seg-active-border: rgba(24, 24, 29, 0.08);
+  --seg-active-shadow: 0 1px 2px rgba(23, 23, 28, 0.08);
+  --seg-active-text: var(--text);
 }
 html[data-theme="light"][data-accent="slate"]   { --accent: #334155; --on-accent: #ffffff; }
 html[data-theme="light"][data-accent="emerald"] { --accent: #059669; --on-accent: #ffffff; }
@@ -169,6 +177,10 @@ html[data-theme="cosmic"] {
   --elev-2: 0 16px 38px rgba(0, 0, 0, 0.52);
   --elev-3: 0 32px 76px rgba(0, 0, 0, 0.66);
   --accent: #7c8cff;
+  --seg-active-bg: rgba(215, 224, 255, 0.14);
+  --seg-active-border: rgba(215, 224, 255, 0.18);
+  --seg-active-shadow: 0 2px 8px rgba(0, 0, 0, 0.28);
+  --seg-active-text: var(--text);
 }
 html[data-theme="cosmic"][data-accent="indigo"]  { --accent: #7c8cff; --on-accent: #090c18; }
 html[data-theme="cosmic"][data-accent="slate"]   { --accent: #cbd5e1; --on-accent: #090c18; }
@@ -216,6 +228,10 @@ html[data-theme="minimal"] {
   --r-pill: 4px;
   --accent: #18181b;
   --on-accent: #ffffff;
+  --seg-active-bg: #ffffff;
+  --seg-active-border: #d4d4d8;
+  --seg-active-shadow: 0 1px 2px rgba(0, 0, 0, 0.05);
+  --seg-active-text: #09090b;
 }
 html[data-theme="minimal-dark"] {
   color-scheme: dark;
@@ -244,6 +260,10 @@ html[data-theme="minimal-dark"] {
   --r-pill: 4px;
   --accent: #f4f4f5;
   --on-accent: #0a0a0c;
+  --seg-active-bg: #2e2e36;
+  --seg-active-border: rgba(255, 255, 255, 0.12);
+  --seg-active-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  --seg-active-text: #f4f4f5;
 }
 
 html[data-theme="minimal-light"][data-accent="indigo"],
