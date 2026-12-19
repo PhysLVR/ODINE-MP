@@ -73,19 +73,7 @@ jobs:
           touch _site/.nojekyll
 
           SHORT_SHA="${GITHUB_SHA::7}"
-          node -e "
-            const fs = require('fs');
-            const p = '_site/sw.js';
-            const content = fs.readFileSync(p, 'utf8');
-            const updated = content.replace(
-              /const CACHE_NAME = [`'\"][^`'\"]+[`'\"];/,
-              \"const CACHE_NAME = 'odine-shell-${SHORT_SHA}';\"
-            );
-            if (!updated.includes('${SHORT_SHA}')) {
-              throw new Error('CACHE_NAME version injection failed');
-            }
-            fs.writeFileSync(p, updated, 'utf8');
-          "
+          node .github/scripts/inject-cache-version.mjs "$SHORT_SHA"
           echo "Injected cache version: odine-shell-${SHORT_SHA}"
 
       - name: Upload GitHub Pages artifact
