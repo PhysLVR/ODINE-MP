@@ -51,8 +51,6 @@ export function renderLyricsInto(container) {
               ${searchLinks.map((lnk) => `<a class="lyr-related-chip" href="${escapeHtml(lnk.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(lnk.label)} ↗</a>`).join('')}
             </div>
           ` : ''}
-          <button class="btn" type="button" data-action="find-related">${escapeHtml(t('panel.findRelated'))}</button>
-          <div class="lyr-related-list" data-related-list></div>
         </div>
       `
       : '';
@@ -524,42 +522,6 @@ export function initRightPanel(handlers) {
 
       const lrcBtn = e.target.closest('[data-action="import-lrc"]');
       if (lrcBtn) { handlers.openLrcPicker(); return; }
-
-      const relatedBtn = e.target.closest('[data-action="find-related"]');
-      if (relatedBtn) {
-        const curTrack = store.getCurrentTrack();
-        const wrap = relatedBtn.closest('.lyr-related-wrap');
-        const listEl = wrap?.querySelector('[data-related-list]');
-        if (!curTrack || !listEl || relatedBtn.disabled) return;
-        relatedBtn.disabled = true;
-        const origLabel = relatedBtn.textContent;
-        relatedBtn.textContent = t('panel.loadingRelated');
-        fetchRelatedPublicTracks({ title: curTrack.title, artist: curTrack.artist, limit: 6 })
-          .then((items) => {
-            if (!items.length) {
-              listEl.innerHTML = `<p class="lyr-related-empty">${escapeHtml(t('panel.relatedEmpty'))}</p>`;
-              return;
-            }
-            listEl.innerHTML = items.map((item) => `
-              <a class="lyr-related-row" href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer">
-                ${item.artwork ? `<img class="lyr-related-art" src="${escapeHtml(item.artwork)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.onerror=null;this.style.visibility='hidden';" />` : `<span class="lyr-related-art"></span>`}
-                <span class="lyr-related-meta">
-                  <span class="lyr-related-title">${escapeHtml(item.title)}</span>
-                  <span class="lyr-related-sub">${escapeHtml(item.artist || item.album || '')}</span>
-                </span>
-                <span class="lyr-related-badge">${escapeHtml(item.source)}</span>
-              </a>
-            `).join('');
-          })
-          .catch(() => {
-            listEl.innerHTML = `<p class="lyr-related-empty">${escapeHtml(t('panel.relatedEmpty'))}</p>`;
-          })
-          .finally(() => {
-            relatedBtn.disabled = false;
-            relatedBtn.textContent = origLabel;
-          });
-        return;
-      }
 
       const line = e.target.closest('.lyric-line[data-time]');
       if (line) {
