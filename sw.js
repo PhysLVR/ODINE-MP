@@ -1,5 +1,5 @@
 const SHELL_PREFIX = "odine-shell-";
-const CACHE_NAME = `${SHELL_PREFIX}v5`;
+const CACHE_NAME = `${SHELL_PREFIX}v29`;
 const HOSTNAME = self.location.hostname;
 const IS_LOCAL_DEV =
   HOSTNAME === "127.0.0.1" ||
@@ -40,6 +40,7 @@ const APP_SHELL = [
   "./src/core/stats.js",
   "./src/core/derived.js",
   "./src/core/artistPhotos.js",
+  "./src/core/relatedTracks.js",
   "./src/core/importer.js",
   "./src/core/importWorker.js",
   "./src/core/treemapLayout.js",
@@ -51,6 +52,7 @@ const APP_SHELL = [
   "./src/lyrics/controller.js",
   "./src/lyrics/lrclib.js",
   "./src/lyrics/netease.js",
+  "./src/lyrics/quran.js",
   "./src/lyrics/translator.js",
   "./src/audio/engine.js",
   "./src/audio/tags.js",
@@ -119,7 +121,7 @@ self.addEventListener("fetch", (event) => {
       fetch(request)
         .then((response) => {
           if (
-            response &&
+            response && 
             response.status === 200 &&
             response.type === "basic"
           ) {
@@ -129,47 +131,53 @@ self.addEventListener("fetch", (event) => {
           return response;
         })
         .catch(() =>
-          caches
-            .match(request)
-            .then(
-              (c) =>
-                c ||
-                (request.mode === "navigate"
-                  ? caches.match("./index.html")
-                  : undefined),
-            ),
+          caches.open(CACHE_NAME).then((cache) =>
+            cache
+              .match(request)
+              .then(
+                (c) =>
+                  c ||
+                  (request.mode === "navigate"
+                    ? cache.match("./index.html")
+                    : undefined),
+              ),
+          ),
         ),
     );
     return;
   }
 
   // Stale-while-revalidate / cache fallback for offline PWA usage
+  // Always match only inside ODINE's own cache so other PWAs on the same
+  // origin (e.g. Lector on physlvr.github.io) can never bleed through.
   event.respondWith(
-    caches.match(request).then((cached) => {
-      const networkFetch = fetch(request)
-        .then((response) => {
-          if (
-            response &&
-            response.status === 200 &&
-            response.type === "basic"
-          ) {
-            const clone = response.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(request, clone));
-          }
-          return response;
-        })
-        .catch(() => undefined);
-      if (cached) {
-        event.waitUntil(networkFetch);
-        return cached;
-      }
-      return networkFetch.then(
-        (res) =>
-          res ||
-          (request.mode === "navigate"
-            ? caches.match("./index.html")
-            : undefined),
-      );
-    }),
+    caches.open(CACHE_NAME).then((cache) =>
+      cache.match(request).then((cached) => {
+        const networkFetch = fetch(request)
+          .then((response) => {
+            if (
+              response &&
+              response.status === 200 &&
+              response.type === "basic"
+            ) {
+              const clone = response.clone();
+              cache.put(request, clone);
+            }
+            return response;
+          })
+          .catch(() => undefined);
+        if (cached) {
+          event.waitUntil(networkFetch);
+          return cached;
+        }
+        return networkFetch.then(
+          (res) =>
+            res ||
+            (request.mode === "navigate"
+              ? cache.match("./index.html")
+              : undefined),
+        );
+      }),
+    ),
   );
 });

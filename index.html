@@ -1733,6 +1733,8 @@
       </div>
 
       <footer class="np-footer">
+        <div class="np-ayah-dock-slot" id="np-ayah-dock-slot" hidden></div>
+        <div class="np-related-popover" id="np-related-popover" role="dialog" aria-label="Related tracks" hidden></div>
         <div class="vol np-vol-pill">
           <button class="icon-btn js-mute" type="button" aria-label="Mute">
             <svg class="icon i-16" aria-hidden="true">
@@ -1819,6 +1821,18 @@
               <use href="#i-music" />
             </svg>
             <span data-i18n="player.focusStudio">استودیو</span>
+          </button>
+          <span class="np-dock-sep" aria-hidden="true"></span>
+          <button
+            class="np-dock-btn"
+            id="np-related-btn"
+            type="button"
+            aria-expanded="false"
+            aria-controls="np-related-popover"
+            title="Related tracks"
+          >
+            <svg class="icon i-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 12h5M12.5 9l3 3-3 3"/></svg>
+            <span data-i18n="panel.relatedShort">مرتبط</span>
           </button>
           <span class="np-dock-sep" aria-hidden="true"></span>
           <button
@@ -2474,48 +2488,59 @@
           </button>
         </header>
 
-        <div class="set-section">
-          <div class="set-row">
-            <div>
-              <span class="set-name" data-i18n="audioLab.eqEnable"
-                >فعال‌سازی اکولایزر</span
-              >
-              <p class="set-desc" data-i18n="audioLab.subtitle">
-                زنجیره پردازش صدای ۱۰ بانده مبتنی بر Web Audio API
-              </p>
+        <div class="lab-body">
+          <section class="lab-card lab-card-eq" id="lab-eq-card">
+            <div class="lab-card-head">
+              <div class="lab-card-meta">
+                <span class="lab-card-title" data-i18n="audioLab.eqEnable"
+                  >فعال‌سازی اکولایزر</span
+                >
+                <p class="lab-card-desc" data-i18n="audioLab.subtitle">
+                  زنجیره پردازش صدای ۱۰ بانده مبتنی بر Web Audio API
+                </p>
+              </div>
+              <button
+                class="switch"
+                id="lab-eq-enable"
+                type="button"
+                role="switch"
+                aria-checked="true"
+              ></button>
             </div>
-            <button
-              class="switch"
-              id="lab-eq-enable"
-              type="button"
-              role="switch"
-              aria-checked="true"
-            ></button>
-          </div>
-          <div class="eq-presets" id="lab-presets"></div>
-          <div class="eq-bank" id="lab-eq-bank"></div>
-        </div>
+            <div class="eq-presets" id="lab-presets"></div>
+            <div class="eq-rack">
+              <div class="eq-scale" aria-hidden="true">
+                <span>+12</span>
+                <span>0</span>
+                <span>−12</span>
+              </div>
+              <div class="eq-bank" id="lab-eq-bank"></div>
+            </div>
+          </section>
 
-        <div class="set-section">
-          <div class="set-row">
-            <span class="set-name" data-i18n="audioLab.normalize"
-              >نرمال‌سازی صدا (Compressor)</span
+          <section class="lab-card lab-card-compact">
+            <div class="lab-card-head">
+              <div class="lab-card-meta">
+                <span class="lab-card-title" data-i18n="audioLab.normalize"
+                  >نرمال‌سازی صدا (Compressor)</span
+                >
+              </div>
+              <button
+                class="switch"
+                id="lab-normalize"
+                type="button"
+                role="switch"
+                aria-checked="false"
+              ></button>
+            </div>
+          </section>
+
+          <footer class="lab-chain">
+            <span class="lab-chain-label" data-i18n="audioLab.pipeline"
+              >زنجیره سیگنال</span
             >
-            <button
-              class="switch"
-              id="lab-normalize"
-              type="button"
-              role="switch"
-              aria-checked="false"
-            ></button>
-          </div>
-          <span
-            class="set-label"
-            style="margin-top: 12px"
-            data-i18n="audioLab.pipeline"
-            >زنجیره سیگنال</span
-          >
-          <div class="dsp-pipeline" id="lab-pipeline"></div>
+            <div class="dsp-pipeline" id="lab-pipeline"></div>
+          </footer>
         </div>
       </div>
     </div>

@@ -19,6 +19,7 @@ import { createDemoTrackBlob, DEMO_LRC } from "./audio/demoSynth.js";
 import { parseLyrics, serializeToLrc } from "./lyrics/parser.js";
 import { LyricsController } from "./lyrics/controller.js";
 import { fetchBestLyricsFromLrclib } from "./lyrics/lrclib.js";
+import { detectQuranRecitation, fetchQuranLyrics } from "./lyrics/quran.js";
 import { fetchBestLyricsFromNetease } from "./lyrics/netease.js";
 import {
   translateLyricsLines,
@@ -322,16 +323,41 @@ async function fetchLyricsBySource(
     return false;
   }
 
+  const isQuran = source === "quran" || Boolean(detectQuranRecitation(track));
   const label =
-    source === "netease"
-      ? "NetEase"
-      : source === "lrclib"
-        ? "LRCLIB"
-        : "LRCLIB / NetEase";
-  if (!silent) showToast(`${t("panel.fetchingLrclib")} (${label})`);
+    source === "quran"
+      ? "Quran"
+      : source === "netease"
+        ? "NetEase"
+        : source === "lrclib"
+          ? isQuran
+            ? "Quran / LRCLIB"
+            : "LRCLIB / Karalyr"
+          : isQuran
+            ? "Quran / LRCLIB"
+            : "LRCLIB / Karalyr / NetEase";
+  if (!silent) {
+    showToast(
+      isQuran
+        ? t("panel.fetchingQuran")
+        : `${t("panel.fetchingLrclib")} (${label})`,
+    );
+  }
 
   let result = null;
-  if (source === "lrclib" || source === "auto") {
+  if (
+    isQuran &&
+    (source === "quran" || source === "auto" || source === "lrclib")
+  ) {
+    result = await fetchQuranLyrics({
+      title: track.title,
+      artist: track.artist,
+      album: track.album,
+      genre: track.genre,
+      duration: track.duration,
+    });
+  }
+  if (!result && (source === "lrclib" || source === "auto")) {
     result = await fetchBestLyricsFromLrclib({
       title: track.title,
       artist: track.artist,
@@ -371,14 +397,25 @@ async function fetchLyricsBySource(
 
   await attachLyricsToTrack(trackId, result.raw, result.source || source);
   if (!silent && trackId === store.get("currentTrackId")) {
-    const srcName = result.source === "netease" ? "NetEase" : "LRCLIB";
-    showToast(
-      t("toasts.fetchSourceDone", {
-        format:
-          result.format === "synced" ? t("table.synced") : t("table.plain"),
-        source: srcName,
-      }),
-    );
+    if (result.source === "quran-plain") {
+      showToast(t("toasts.quranPlainLoaded"));
+    } else {
+      const srcName =
+        result.source === "quran"
+          ? "Quran API"
+          : result.source === "karalyr"
+            ? "Karalyr"
+            : result.source === "netease"
+              ? "NetEase"
+              : "LRCLIB";
+      showToast(
+        t("toasts.fetchSourceDone", {
+          format:
+            result.format === "synced" ? t("table.synced") : t("table.plain"),
+          source: srcName,
+        }),
+      );
+    }
   }
   return true;
 }
@@ -1852,7 +1889,12 @@ async function boot() {
   // 8. PWA install prompt + Service Worker for offline use
   initPwaInstall();
   if ("serviceWorker" in navigator && location.protocol !== "file:") {
-    navigator.serviceWorker.register("./sw.js").catch(() => {});
+    const swBase = location.pathname.startsWith("/ODINE-MP")
+      ? "/ODINE-MP/"
+      : "./";
+    navigator.serviceWorker
+      .register(`${swBase}sw.js`, { scope: swBase })
+      .catch(() => {});
   }
 }
 

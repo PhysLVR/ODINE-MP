@@ -1351,18 +1351,22 @@ export function initNowPlaying() {
     el.addEventListener('click', close);
   });
 
-  /* ── Mobile Touch Gestures: Drag down to close Now Playing, Swipe cover left/right for Prev/Next ── */
+  /* ── Mobile Touch Gestures (Portrait + Landscape): Drag down to close, Swipe left/right for Prev/Next, Swipe up to reveal lyrics ── */
   const attachNpGestures = () => {
     const hdr = np.querySelector('.np-header');
+    const body = np.querySelector('.np-body');
     const coverWrap = np.querySelector('.np-cover-wrap');
+    const rightCol = np.querySelector('.np-right');
     let startX = 0;
     let startY = 0;
     let dx = 0;
     let dy = 0;
     let tracking = false;
-    let mode = null; // 'dismiss' | 'swipe'
-
+    let mode = null; // 'detect' | 'dismiss' | 'swipe'
     let dismissTimer = null;
+
+    const isLandscapeMobile = () =>
+      window.matchMedia('(max-height: 520px) and (orientation: landscape) and (min-width: 560px)').matches;
 
     const clearInline = () => {
       np.style.transition = '';
@@ -1370,9 +1374,20 @@ export function initNowPlaying() {
       np.style.opacity = '';
     };
 
+    const resetSwipeFeedback = () => {
+      if (coverWrap) {
+        coverWrap.style.transition = 'transform 0.24s cubic-bezier(0.22, 1, 0.36, 1)';
+        coverWrap.style.transform = '';
+      }
+      if (rightCol) {
+        rightCol.style.transition = '';
+        rightCol.style.transform = '';
+      }
+    };
+
     const onStart = (e, allowSwipe) => {
       if (!np.classList.contains('open')) return;
-      if (e.target.closest('input[type="range"], .seek-bar, .np-lyrics, .np-queue-list')) return;
+      if (e.target.closest('button, a, input, .seek-bar, .np-lyrics, .np-queue-list, .np-ayah-dock-slot, .np-related-popover')) return;
       const t = e.touches?.[0];
       if (!t) return;
       if (dismissTimer) { clearTimeout(dismissTimer); dismissTimer = null; }
@@ -1405,8 +1420,14 @@ export function initNowPlaying() {
         const y = Math.min(dy * 0.92, window.innerHeight || 640);
         np.style.transform = `translate3d(0, ${y}px, 0)`;
         np.style.opacity = String(Math.max(0.58, 1 - dy / 620));
-      } else if (mode === 'swipe' && coverWrap) {
-        coverWrap.style.transform = `translate3d(${Math.max(-96, Math.min(96, dx * 0.55))}px, 0, 0) rotate(${Math.max(-4, Math.min(4, dx * 0.02))}deg)`;
+      } else if (mode === 'swipe') {
+        const coverVisible = !isLandscapeMobile() || np.classList.contains('lyrics-hidden');
+        if (coverVisible && coverWrap) {
+          coverWrap.style.transform = `translate3d(${Math.max(-96, Math.min(96, dx * 0.55))}px, 0, 0) rotate(${Math.max(-4, Math.min(4, dx * 0.02))}deg)`;
+        } else if (rightCol) {
+          rightCol.style.transition = 'none';
+          rightCol.style.transform = `translate3d(${Math.max(-42, Math.min(42, dx * 0.25))}px, 0, 0)`;
+        }
       }
     };
 
@@ -1414,12 +1435,13 @@ export function initNowPlaying() {
       if (!tracking) return;
       tracking = false;
 
-      if (coverWrap) {
-        coverWrap.style.transition = 'transform 0.24s cubic-bezier(0.22, 1, 0.36, 1)';
-        coverWrap.style.transform = '';
-      }
+      resetSwipeFeedback();
 
-      if (mode === 'dismiss' && dy > 82) {
+      const dismissThreshold = isLandscapeMobile()
+        ? Math.min(72, Math.max(48, (window.innerHeight || 400) * 0.16))
+        : 82;
+
+      if (mode === 'dismiss' && dy > dismissThreshold) {
         np.style.transition = 'transform 0.32s cubic-bezier(0.32, 0.72, 0, 1), opacity 0.26s ease';
         np.style.transform = 'translate3d(0, 100%, 0)';
         np.style.opacity = '0';
@@ -1428,6 +1450,9 @@ export function initNowPlaying() {
           close();
           requestAnimationFrame(clearInline);
         }, 300);
+      } else if (mode === 'dismiss' && dy < -54 && isLandscapeMobile() && np.classList.contains('lyrics-hidden')) {
+        clearInline();
+        toggleLyricsBtn?.click();
       } else if (mode === 'dismiss') {
         np.style.transition = 'transform 0.28s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.22s ease';
         np.style.transform = 'translate3d(0, 0, 0)';
@@ -1449,18 +1474,17 @@ export function initNowPlaying() {
       mode = null;
     };
 
-    if (hdr) {
-      hdr.addEventListener('touchstart', (e) => onStart(e, false), { passive: true });
-      hdr.addEventListener('touchmove', onMove, { passive: true });
-      hdr.addEventListener('touchend', onEnd, { passive: true });
-      hdr.addEventListener('touchcancel', onEnd, { passive: true });
-    }
-    if (coverWrap) {
-      coverWrap.addEventListener('touchstart', (e) => onStart(e, true), { passive: true });
-      coverWrap.addEventListener('touchmove', onMove, { passive: true });
-      coverWrap.addEventListener('touchend', onEnd, { passive: true });
-      coverWrap.addEventListener('touchcancel', onEnd, { passive: true });
-    }
+    const bind = (el, allowSwipe) => {
+      if (!el) return;
+      el.addEventListener('touchstart', (e) => onStart(e, allowSwipe), { passive: true });
+      el.addEventListener('touchmove', onMove, { passive: true });
+      el.addEventListener('touchend', onEnd, { passive: true });
+      el.addEventListener('touchcancel', onEnd, { passive: true });
+    };
+
+    bind(hdr, false);
+    bind(coverWrap, true);
+    bind(body, true);
   };
   attachNpGestures();
 

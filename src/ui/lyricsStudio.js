@@ -692,38 +692,141 @@ export function initLyricsStudio(handlers) {
   });
 
   // Multi-source metadata & artwork search:
-  //   1. iTunes Search API (US default + TR storefront, limit=20)
-  //   2. MusicBrainz Recording API + Cover Art Archive (fallback/supplement, limit=10)
+  //   1. iTunes Search API (US default + TR + EG/SA for Arabic/Persian queries, limit=20)
+  //   2. Deezer Search API via JSONP (no key, strong Arabic/Persian catalog)
+  //   3. MusicBrainz Recording API + Cover Art Archive (fallback/supplement, limit=10)
   // Ranked locally with diacritic-folding + exact-title preference.
-  const scoreItunesItem = (item, foldedQ, qTokens, titleHint = '') => {
+  const STOP_TOKENS = new Set(['و', 'ال', 'في', 'فی', 'من', 'عن', 'على', 'علی', 'از', 'در', 'با', 'به', 'یا', 'the', 'of', 'and', 'feat', 'ft']);
+
+  const toArabicScript = (str = '') => String(str || '')
+    .replace(/ی/g, 'ي')
+    .replace(/ک/g, 'ك')
+    .replace(/ۀ|ة/g, 'ه')
+    .replace(/أ|إ|آ|ٱ/g, 'ا')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  const tokenizeQuery = (q = '') => {
+    const clean = foldDiacritics(q)
+      .toLowerCase()
+      .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const rawTokens = clean.split(' ').filter((w) => w.length >= 2 && !STOP_TOKENS.has(w));
+    return { cleanQ: clean, qTokens: [...new Set(rawTokens)] };
+  };
+
+  const scoreItunesItem = (item, foldedQ, qTokens, titleHint = '', artistTokens = new Set(), targetDurationSec = 0) => {
     const cTitle = foldDiacritics(item?.trackName || '').toLowerCase().trim();
     const cArtist = foldDiacritics(item?.artistName || '').toLowerCase().trim();
     const cAlbum = foldDiacritics(item?.collectionName || '').toLowerCase().trim();
     const foldedTitleHint = foldDiacritics(titleHint || '').toLowerCase().trim();
     const hay = `${cArtist} ${cTitle} ${cAlbum}`;
     let score = 0;
+    let matchedTokens = 0;
     if (foldedQ && hay.includes(foldedQ)) score += 100;
     if (foldedTitleHint && cTitle === foldedTitleHint) score += 80;
     for (const tok of qTokens) {
-      if (cTitle === tok) score += 55;
-      else if (cTitle.includes(tok)) score += 38;
-      else if (cArtist.includes(tok)) score += 20;
-      else if (cAlbum.includes(tok)) score += 10;
+      const isArtistTok = artistTokens.has(tok);
+      if (cTitle === tok) { score += isArtistTok ? 18 : 55; matchedTokens++; }
+      else if (cTitle.includes(tok)) { score += isArtistTok ? 12 : 42; matchedTokens++; }
+      else if (cArtist.includes(tok)) { score += 24; matchedTokens++; }
+      else if (cAlbum.includes(tok)) { score += isArtistTok ? 6 : 14; matchedTokens++; }
     }
-    if (item?.source === 'iTunes') score += 4;
-    return score;
+    // Duration proximity scoring (strong signal for partial vs full recitations)
+    const itemDur = Number(item?.durationSec || 0);
+    if (targetDurationSec > 0 && itemDur > 0 && matchedTokens > 0) {
+      const diff = Math.abs(itemDur - targetDurationSec);
+      const ratio = Math.max(itemDur, targetDurationSec) / Math.min(itemDur, targetDurationSec);
+      if (diff <= 5) score += 38;
+      else if (diff <= 20) score += 26;
+      else if (diff <= 60) score += 12;
+      else if (ratio >= 2.6 || diff >= 300) score -= 20;
+    }
+    // Slight tie-breaker only when there is already a real match
+    if (matchedTokens > 0 && (item?.source === 'iTunes' || item?.source === 'Deezer')) score += 4;
+    return { score, matchedTokens };
   };
 
   const mapItunesItem = (raw) => {
     const art100 = raw?.artworkUrl100 || '';
+    const durSec = Number.isFinite(raw?.trackTimeMillis) && raw.trackTimeMillis > 0
+      ? Math.round(raw.trackTimeMillis / 1000)
+      : 0;
     return {
       ...raw,
       source: 'iTunes',
+      durationSec: durSec,
       artworkThumb: art100 ? art100.replace('100x100bb', '200x200bb') : '',
       artwork600: art100 ? art100.replace('100x100bb', '600x600bb') : '',
       artwork1200: art100 ? art100.replace('100x100bb', '1200x1200bb') : '',
     };
   };
+
+  const fixDzUrl = (u = '') => String(u || '')
+    .replace(/^http:\/\//i, 'https://')
+    .replace('e-cdns-images.dzcdn.net', 'cdn-images.dzcdn.net');
+
+  const mapDeezerItem = (r) => {
+    const md5 = r?.album?.md5_image || r?.md5_image || '';
+    const covSmall = fixDzUrl(r?.album?.cover_small || (md5 ? `https://cdn-images.dzcdn.net/images/cover/${md5}/56x56-000000-80-0-0.jpg` : ''));
+    const covMed = fixDzUrl(r?.album?.cover_medium || (md5 ? `https://cdn-images.dzcdn.net/images/cover/${md5}/250x250-000000-80-0-0.jpg` : covSmall));
+    const covBig = fixDzUrl(r?.album?.cover_big || (md5 ? `https://cdn-images.dzcdn.net/images/cover/${md5}/500x500-000000-80-0-0.jpg` : covMed));
+    const covXl = fixDzUrl(r?.album?.cover_xl || (md5 ? `https://cdn-images.dzcdn.net/images/cover/${md5}/1000x1000-000000-80-0-0.jpg` : covBig));
+    return {
+      trackId: `dz:${r.id}`,
+      trackName: String(r.title || '').trim(),
+      artistName: String(r.artist?.name || '').trim(),
+      collectionName: String(r.album?.title || '').trim(),
+      releaseDate: '',
+      trackNumber: '',
+      primaryGenreName: '',
+      source: 'Deezer',
+      durationSec: Number(r.duration) > 0 ? Math.round(Number(r.duration)) : 0,
+      artworkUrl100: covSmall,
+      artworkThumb: covMed,
+      artwork600: covBig,
+      artwork1200: covXl,
+    };
+  };
+
+  const runDeezerJsonp = (q, limit = 15) => new Promise((resolve) => {
+    if (typeof document === 'undefined' || !q) {
+      resolve([]);
+      return;
+    }
+    const cbName = `__odineStudioDz_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const script = document.createElement('script');
+    let settled = false;
+    const cleanup = () => {
+      try { delete window[cbName]; } catch { window[cbName] = undefined; }
+      script.remove();
+    };
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve([]);
+    }, 6500);
+    window[cbName] = (payload) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      cleanup();
+      const rows = Array.isArray(payload?.data) ? payload.data : [];
+      resolve(rows.filter((r) => r && r.title).map(mapDeezerItem));
+    };
+    script.onerror = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      cleanup();
+      resolve([]);
+    };
+    script.async = true;
+    script.src = `https://api.deezer.com/search?q=${encodeURIComponent(q)}&limit=${limit}&output=jsonp&callback=${cbName}`;
+    document.head.appendChild(script);
+  });
 
   const mapMusicBrainzRecording = (rec) => {
     const artist = (rec?.['artist-credit'] || []).map((c) => c.name || c.artist?.name || '').filter(Boolean).join(', ');
@@ -732,6 +835,7 @@ export function initLyricsStudio(handlers) {
     const relId = primaryRel?.id || '';
     const relDate = primaryRel?.date || rec?.['first-release-date'] || '';
     const tag = Array.isArray(rec?.tags) && rec.tags.length ? rec.tags[0].name : '';
+    const durSec = Number.isFinite(rec?.length) && rec.length > 0 ? Math.round(rec.length / 1000) : 0;
     return {
       trackId: `mb:${rec.id}`,
       trackName: rec.title || '',
@@ -741,6 +845,7 @@ export function initLyricsStudio(handlers) {
       trackNumber: '',
       primaryGenreName: tag ? tag.charAt(0).toUpperCase() + tag.slice(1) : '',
       source: 'MusicBrainz',
+      durationSec: durSec,
       artworkUrl100: relId ? `https://coverartarchive.org/release/${relId}/front-250` : '',
       artworkThumb: relId ? `https://coverartarchive.org/release/${relId}/front-250` : '',
       artwork600: relId ? `https://coverartarchive.org/release/${relId}/front-500` : '',
@@ -748,12 +853,17 @@ export function initLyricsStudio(handlers) {
     };
   };
 
-  const searchItunesSmart = async (query, artistHint = '', titleHint = '', maxResults = 12) => {
-    const cleanQ = foldDiacritics(query).toLowerCase().replace(/[^\p{L}\p{N}\s]+/gu, ' ').replace(/\s+/g, ' ').trim();
-    const qTokens = cleanQ.split(' ').filter((w) => w.length >= 2);
+  const searchItunesSmart = async (query, artistHint = '', titleHint = '', maxResults = 12, targetDurationSec = 0) => {
+    const { cleanQ, qTokens } = tokenizeQuery(query);
+    const { qTokens: artistTokArr } = tokenizeQuery(artistHint);
+    const artistTokens = new Set(artistTokArr);
+    const subjectTokens = qTokens.filter((t) => !artistTokens.has(t) && !['سوره', 'سورة', 'تلاوه', 'تلاوة', 'قران', 'قرآن', 'القران', 'الشيخ', 'شیخ', 'استاد', 'قاری'].includes(t));
+    const hasRtlScript = /[\u0600-\u06FF]/.test(query);
+    const storefronts = hasRtlScript ? ['', 'EG', 'SA', 'TR'] : ['', 'TR'];
+
     const dedupeAndSort = (allItems, filterKey) => {
       const seen = new Set();
-      return allItems
+      const scored = allItems
         .filter((item) => {
           if (!item?.[filterKey]) return false;
           const yr = item.releaseDate ? String(item.releaseDate).slice(0, 4) : '';
@@ -765,17 +875,24 @@ export function initLyricsStudio(handlers) {
           seen.add(key);
           return true;
         })
-        .map((item) => ({ item, score: scoreItunesItem(item, cleanQ, qTokens, titleHint) }))
-        .sort((a, b) => b.score - a.score)
-        .filter((x, _, arr) => arr[0]?.score > 0 ? x.score > 0 : true)
-        .slice(0, maxResults)
-        .map((x) => x.item);
+        .map((item) => {
+          const { score, matchedTokens } = scoreItunesItem(item, cleanQ, qTokens, titleHint, artistTokens, targetDurationSec);
+          return { item, score, matchedTokens };
+        })
+        .sort((a, b) => b.score - a.score);
+
+      const topScore = scored[0]?.score || 0;
+      const minScore = topScore >= 38 ? Math.max(20, Math.round(topScore * 0.3)) : 1;
+      const filtered = topScore > 0
+        ? scored.filter((x) => x.matchedTokens > 0 && x.score >= minScore)
+        : scored;
+      return filtered.slice(0, maxResults).map((x) => x.item);
     };
 
-    const runItunesBatch = async (queries, limit, storefronts = ['', 'TR']) => {
+    const runItunesBatch = async (queries, limit, ccList = storefronts) => {
       const tasks = [];
       for (const q of queries) {
-        for (const cc of storefronts) {
+        for (const cc of ccList) {
           const ccParam = cc ? `&country=${cc}` : '';
           tasks.push(
             fetch(`https://itunes.apple.com/search?term=${encodeURIComponent(q)}&entity=song&limit=${limit}${ccParam}`)
@@ -802,30 +919,100 @@ export function initLyricsStudio(handlers) {
       }
     };
 
-    // Pass 1: parallel multi-source (iTunes US + TR + MusicBrainz)
-    const variants = expandSearchVariants(query, 4);
-    const [itunesPool, mbPool] = await Promise.all([
-      runItunesBatch(variants, 20, ['', 'TR']),
+    // Reciter transliteration hints (Arabic/Persian -> English) for cross-script iTunes/Deezer matching
+    const RECITER_EN = [
+      [['منشاوی', 'منشاوي', 'المنشاوی', 'المنشاوي', 'minshawi', 'menshavi', 'menshawi'], 'Minshawi'],
+      [['شبیب', 'شبيب', 'shabeeb', 'shabib'], 'Shabeeb'],
+      [['عبدالباسط', 'عبد الباسط', 'abdulbasit', 'abdul basit'], 'Abdul Basit'],
+      [['حصری', 'حصري', 'الحصری', 'الحصري', 'husary', 'hosary'], 'Husary'],
+      [['رفعت', 'Rifaat', 'rifaat'], 'Rifaat'],
+      [['طبلاوی', 'طبلاوي', 'tablawi'], 'Tablawi'],
+      [['مصطفی اسماعیل', 'مصطفى اسماعيل', 'mustafa ismail'], 'Mustafa Ismail'],
+      [['عفاسی', 'عفاسي', 'alafasy', 'afasy'], 'Alafasy'],
+      [['بنا', 'البنا', 'banna'], 'Mahmoud Ali Al Banna'],
+      [['شحات', 'شحات محمد انور', 'shahat'], 'Shahat'],
+      [['غلوش', 'ghalwash'], 'Ghalwash'],
+      [['شعیشع', 'شعيشع', 'shuaishaa'], 'Shuaishaa'],
+      [['سدیس', 'سديس', 'sudais'], 'Sudais'],
+      [['شاطری', 'شاطري', 'shatri'], 'Shatri'],
+      [['شریم', 'شريم', 'shuraim'], 'Shuraim'],
+    ];
+
+    const normHay = foldDiacritics(`${artistHint} ${query}`).toLowerCase();
+    const inferredReciterEn = (RECITER_EN.find(([keys]) => keys.some((k) => normHay.includes(foldDiacritics(k).toLowerCase()))) || [])[1] || '';
+
+    // Build smart query variants (including Arabic-script form and optional surah-stripped query)
+    const variantSet = new Set(expandSearchVariants(query, 4));
+    if (hasRtlScript) {
+      const arQ = toArabicScript(query);
+      if (arQ && arQ !== query) variantSet.add(arQ);
+      // Compound recitation titles like "سوره آل عمران و طارق" -> try shorter first part too
+      const compoundMatch = arQ.match(/^(.+?)\s+و\s+(.+)$/);
+      if (compoundMatch && compoundMatch[1].trim().split(' ').length >= 2) {
+        variantSet.add(compoundMatch[1].trim());
+      }
+    }
+    const variants = [...variantSet].filter(Boolean).slice(0, 5);
+
+    // Pass 1: parallel multi-source (iTunes + Deezer JSONP + MusicBrainz)
+    const [itunesPool, dzPool, mbPool] = await Promise.all([
+      runItunesBatch(variants, 20, storefronts),
+      runDeezerJsonp(hasRtlScript ? toArabicScript(query) : query, 15),
       runMusicBrainz(query, 10),
     ]);
-    let pool = itunesPool.concat(mbPool);
+    let pool = itunesPool.concat(dzPool, mbPool);
     let ranked = dedupeAndSort(pool, 'trackName');
 
-    // Pass 2: if no strong exact match, broaden to Artist-only (limit=60) & Title variants locally
-    const topScore = ranked.length ? scoreItunesItem(ranked[0], cleanQ, qTokens, titleHint) : 0;
+    // Pass 2: if no strong exact match, broaden to focused artist+subject, transliterated reciter & Artist-only
+    const topScore = ranked.length ? scoreItunesItem(ranked[0], cleanQ, qTokens, titleHint, artistTokens).score : 0;
     const foldedTitleHint = foldDiacritics(titleHint || '').toLowerCase().trim();
     const hasExactTitle = foldedTitleHint && ranked.some((r) => foldDiacritics(r.trackName || '').toLowerCase().trim() === foldedTitleHint);
     if (!ranked.length || topScore < 60 || (foldedTitleHint && !hasExactTitle)) {
       const fallbacks = [];
+      const dzFallbacks = [];
       const cleanA = String(artistHint || '').replace(/unknown artist/gi, '').trim();
-      if (cleanA) fallbacks.push(cleanA);
-      if (titleHint) fallbacks.push(...expandSearchVariants(titleHint, 2));
+      // When artist is missing/Unknown Artist (e.g. "منشاوی. حشر علق حمد"), infer the first query token as reciter
+      const primaryReciterTok = artistTokArr.length
+        ? toArabicScript(artistTokArr[artistTokArr.length - 1])
+        : (qTokens.length >= 2 ? toArabicScript(qTokens[0]) : '');
+      const subjects = subjectTokens.length
+        ? subjectTokens
+        : (qTokens.length >= 2 ? qTokens.slice(1) : []);
+
+      if (primaryReciterTok && subjects.length) {
+        for (const st of subjects.slice(0, 2)) {
+          const pair = `${primaryReciterTok} ${toArabicScript(st)}`.trim();
+          dzFallbacks.push(pair);
+          fallbacks.push(pair);
+        }
+      }
+      if (cleanA) {
+        const arA = hasRtlScript ? toArabicScript(cleanA) : cleanA;
+        fallbacks.push(arA || cleanA);
+        dzFallbacks.push(arA || cleanA);
+      } else if (primaryReciterTok) {
+        fallbacks.push(primaryReciterTok);
+        dzFallbacks.push(primaryReciterTok);
+      }
+      if (inferredReciterEn) {
+        fallbacks.push(inferredReciterEn);
+        dzFallbacks.push(inferredReciterEn);
+      }
+      if (titleHint && fallbacks.length < 4) {
+        const cleanedT = String(titleHint).replace(/[_.,،/\\|()\[\]]+/g, ' ').replace(/\s+/g, ' ').trim();
+        fallbacks.push(...expandSearchVariants(cleanedT, 1));
+      }
       if (!fallbacks.length && qTokens.length > 1) {
         fallbacks.push(qTokens.slice(0, 2).join(' '));
       }
-      if (fallbacks.length) {
-        const broadPool = await runItunesBatch([...new Set(fallbacks)], 60, ['', 'TR']);
-        pool = pool.concat(broadPool);
+      const uniqueFallbacks = [...new Set(fallbacks.filter(Boolean))].slice(0, 5);
+      const uniqueDzFallbacks = [...new Set(dzFallbacks.filter(Boolean))].slice(0, 4);
+      if (uniqueFallbacks.length || uniqueDzFallbacks.length) {
+        const [broadItunes, ...broadDzChunks] = await Promise.all([
+          uniqueFallbacks.length ? runItunesBatch(uniqueFallbacks, 40, storefronts) : Promise.resolve([]),
+          ...uniqueDzFallbacks.map((dq) => runDeezerJsonp(dq, 15)),
+        ]);
+        pool = pool.concat(broadItunes, ...broadDzChunks);
       }
     }
     return { pool, dedupeAndSort };
@@ -850,7 +1037,8 @@ export function initLyricsStudio(handlers) {
       setTagAccordion('covers');
     }
     try {
-      const { pool, dedupeAndSort } = await searchItunesSmart(query, qArtist, qTitle, 10);
+      const targetDur = Number(store.getCurrentTrack()?.duration || store.get('duration') || 0);
+      const { pool, dedupeAndSort } = await searchItunesSmart(query, qArtist, qTitle, 10, targetDur);
       const items = dedupeAndSort(pool, 'artwork600');
 
       if (!items.length) {
@@ -893,11 +1081,23 @@ export function initLyricsStudio(handlers) {
     if (thumbBtn) applyFetchedThumb(thumbBtn);
   });
 
-  // ── Online Metadata Lookup (iTunes US/TR + MusicBrainz) ──
+  // ── Online Metadata Lookup (iTunes + Deezer JSONP + MusicBrainz) ──
   const cleanSearchQuery = (artist, title) => {
-    const a = String(artist || '').replace(/unknown artist/gi, '').trim();
-    const tt = String(title || '').replace(/\.(mp3|flac|m4a|ogg|wav)$/i, '').replace(/[_]+/g, ' ').replace(/\s*\(?(320|128|official|audio|video|lyrics?|hd|hq|flac)\)?/gi, '').trim();
-    return [a, tt].filter(Boolean).join(' ').trim();
+    const a = String(artist || '').replace(/unknown artist/gi, '').replace(/[_.،,;/\\|()\[\]]+/g, ' ').replace(/\s+/g, ' ').trim();
+    const tt = String(title || '')
+      .replace(/\.(mp3|flac|m4a|ogg|wav)$/i, '')
+      .replace(/[_.،,;/\\|()\[\]]+/g, ' ')
+      .replace(/\s+[-–—]+\s+/g, ' ')
+      .replace(/\s*\(?(320|128|official|audio|video|lyrics?|hd|hq|flac)\)?/gi, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+    if (!a) return tt;
+    if (!tt) return a;
+    const normA = foldDiacritics(a).toLowerCase();
+    const normT = foldDiacritics(tt).toLowerCase();
+    // Avoid duplicating artist when filename/title already includes it (e.g. "Artist_Title")
+    if (normT.includes(normA)) return tt;
+    return `${a} ${tt}`.trim();
   };
 
   let lastLookupItems = [];
@@ -934,7 +1134,8 @@ export function initLyricsStudio(handlers) {
     renderLookupSkeleton();
     setTagAccordion('lookup');
     try {
-      const { pool, dedupeAndSort } = await searchItunesSmart(query, qArtist, qTitle, 12);
+      const targetDur = Number(store.getCurrentTrack()?.duration || store.get('duration') || 0);
+      const { pool, dedupeAndSort } = await searchItunesSmart(query, qArtist, qTitle, 12, targetDur);
       lastLookupItems = dedupeAndSort(pool, 'trackName');
 
       if (!lastLookupItems.length) {
@@ -950,7 +1151,8 @@ export function initLyricsStudio(handlers) {
         lookupResults.innerHTML = lastLookupItems.map((item, idx) => {
           const thumb = item.artworkThumb || '';
           const year = item.releaseDate ? String(item.releaseDate).slice(0, 4) : '';
-          const metaLine = [item.artistName, item.collectionName, year].filter(Boolean).join(' · ');
+          const durStr = item.durationSec > 0 ? formatTime(item.durationSec, false) : '';
+          const metaLine = [item.artistName, item.collectionName, year, durStr].filter(Boolean).join(' · ');
           const srcLabel = item.source || 'iTunes';
           return `
             <div class="tag-lookup-item">

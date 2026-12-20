@@ -23,6 +23,9 @@ export function initAudioLab() {
     if (eqSwitch) eqSwitch.setAttribute('aria-checked', String(s.eqEnabled));
     if (normSwitch) normSwitch.setAttribute('aria-checked', String(s.normalize));
 
+    const eqCard = document.getElementById('lab-eq-card');
+    if (eqCard) eqCard.classList.toggle('is-bypassed', !s.eqEnabled);
+
     if (presetsHost) {
       presetsHost.innerHTML = Object.keys(EQ_PRESETS).map((key) => `
         <button class="eq-chip ${s.eqPreset === key ? 'active' : ''}" type="button" data-eq-preset="${key}">
@@ -35,9 +38,10 @@ export function initAudioLab() {
       bankHost.innerHTML = EQ_FREQUENCIES.map((freq, idx) => {
         const val = s.eqGains[idx] || 0;
         const label = `${val > 0 ? '+' : ''}${val.toFixed(1)}`;
+        const activeAttr = Math.abs(val) > 0.01 ? 'data-nonzero="1"' : '';
         return `
           <div class="eq-band">
-            <span class="eq-val" id="eq-val-${idx}">${label}</span>
+            <span class="eq-val" id="eq-val-${idx}" ${activeAttr}>${label}</span>
             <input class="eq-slider" type="range" min="-12" max="12" step="0.5" value="${val}" data-eq-idx="${idx}" aria-label="${freq}Hz">
             <span class="eq-freq">${formatFreq(freq)}</span>
           </div>
@@ -48,13 +52,13 @@ export function initAudioLab() {
     if (pipelineHost) {
       pipelineHost.innerHTML = `
         <span class="dsp-node active">Source</span>
-        <span>→</span>
+        <span class="dsp-arrow">→</span>
         <span class="dsp-node ${s.eqEnabled ? 'active' : ''}">10-Band EQ</span>
-        <span>→</span>
+        <span class="dsp-arrow">→</span>
         <span class="dsp-node ${s.normalize ? 'active' : ''}">Normalizer</span>
-        <span>→</span>
+        <span class="dsp-arrow">→</span>
         <span class="dsp-node active">Analyser (${num(Math.round(audioEngine.getSampleRate() / 1000))}kHz)</span>
-        <span>→</span>
+        <span class="dsp-arrow">→</span>
         <span class="dsp-node active">Master</span>
       `;
     }
@@ -116,7 +120,11 @@ export function initAudioLab() {
     store.updateSettings({ eqGains: gains, eqPreset: 'custom' });
     audioEngine.setEqBand(idx, val);
     const valEl = document.getElementById(`eq-val-${idx}`);
-    if (valEl) valEl.textContent = `${val > 0 ? '+' : ''}${val.toFixed(1)}`;
+    if (valEl) {
+      valEl.textContent = `${val > 0 ? '+' : ''}${val.toFixed(1)}`;
+      if (Math.abs(val) > 0.01) valEl.setAttribute('data-nonzero', '1');
+      else valEl.removeAttribute('data-nonzero');
+    }
   });
 
   bus.on('i18n:changed', render);

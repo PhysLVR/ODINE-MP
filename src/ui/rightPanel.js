@@ -5,6 +5,8 @@ import { escapeHtml, formatTime } from '../core/utils.js';
 import { icon, renderArt } from './icons.js';
 import { audioEngine } from '../audio/engine.js';
 import { computeMusicalGaps, isBlankLyricLine } from '../lyrics/controller.js';
+import { detectQuranRecitation, normArabic } from '../lyrics/quran.js';
+import { buildPublicSearchLinks, fetchRelatedPublicTracks } from '../core/relatedTracks.js';
 import { multiSelect } from './multiSelect.js';
 
 /**
@@ -18,6 +20,9 @@ function getSourceLabel(source) {
     case 'embedded-flac': return t('panel.srcEmbeddedFlac');
     case 'sidecar-lrc': return t('panel.srcSidecarLrc');
     case 'lrclib': return t('panel.srcLrclib');
+    case 'karalyr': return t('panel.srcKaralyr');
+    case 'quran': return t('panel.srcQuran');
+    case 'quran-plain': return t('panel.srcQuranPlain');
     case 'netease': return 'NetEase';
     case 'custom': return t('panel.srcCustom');
     case 'demo': return t('panel.srcDemo');
@@ -31,8 +36,26 @@ export function renderLyricsInto(container) {
   const activeIdx = store.get('activeLyricIndex');
 
   if (!lyrics || !lyrics.lines.length) {
+    if (container.id === 'np-lyrics') {
+      const slot = document.getElementById('np-ayah-dock-slot');
+      if (slot) { slot.innerHTML = ''; slot.hidden = true; }
+    }
     const curTrack = store.getCurrentTrack();
     const isInst = Boolean(curTrack?.isInstrumental);
+    const searchLinks = curTrack ? buildPublicSearchLinks(curTrack) : [];
+    const relatedHtml = curTrack
+      ? `
+        <div class="lyr-related-wrap">
+          ${searchLinks.length ? `
+            <div class="lyr-related-chips">
+              ${searchLinks.map((lnk) => `<a class="lyr-related-chip" href="${escapeHtml(lnk.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(lnk.label)} ↗</a>`).join('')}
+            </div>
+          ` : ''}
+          <button class="btn" type="button" data-action="find-related">${escapeHtml(t('panel.findRelated'))}</button>
+          <div class="lyr-related-list" data-related-list></div>
+        </div>
+      `
+      : '';
     if (isInst) {
       container.innerHTML = `
         <div class="lyr-state-card is-instrumental">
@@ -43,19 +66,23 @@ export function renderLyricsInto(container) {
             <button class="btn" type="button" data-action="fetch-lrclib">${escapeHtml(t('panel.fetchLrclib'))}</button>
             <button class="btn" type="button" data-action="open-lyrics-studio">${escapeHtml(t('panel.openStudio'))}</button>
           </div>
+          ${relatedHtml}
         </div>
       `;
     } else {
+      const isQuran = Boolean(curTrack && detectQuranRecitation(curTrack));
+      const fetchLabel = isQuran ? t('panel.fetchQuran') : t('panel.fetchLrclib');
       container.innerHTML = `
         <div class="lyr-state-card">
           <div class="lyr-state-icon">${icon('i-lyrics')}</div>
           <p class="lyr-state-title">${escapeHtml(t('panel.noLyricsTitle'))}</p>
           <p class="lyr-state-desc">${escapeHtml(t('panel.noLyricsDesc'))}</p>
           <div class="lyr-state-actions">
-            <button class="btn btn-primary" type="button" data-action="fetch-lrclib">${escapeHtml(t('panel.fetchLrclib'))}</button>
+            <button class="btn btn-primary" type="button" data-action="fetch-lrclib">${escapeHtml(fetchLabel)}</button>
             <button class="btn" type="button" data-action="open-lyrics-studio">${escapeHtml(t('panel.openStudio'))}</button>
             <button class="btn" type="button" data-action="import-lrc">${escapeHtml(t('panel.importLrc'))}</button>
           </div>
+          ${relatedHtml}
         </div>
       `;
     }
@@ -102,20 +129,78 @@ export function renderLyricsInto(container) {
         ? lineTime < activeTime - 0.02
         : i < activeIdx
     );
-    const cls = isActive ? 'active' : isPast ? 'past' : '';
+    const isSurahSep = /^──\s*.+\s*──$/.test(String(line.text || '').trim());
+    const cls = `${isActive ? 'active' : isPast ? 'past' : ''}${isSurahSep ? ' lyric-surah-sep' : ''}`.trim();
     const timeAttr = line.time !== null ? `data-time="${line.time}"` : '';
+    const sepAttr = isSurahSep ? 'data-surah-sep="1"' : '';
     const content = line.words
       ? line.words.map((w, wi) => `<span class="l-word" data-w-idx="${wi}">${escapeHtml(w.text)}</span>`).join('')
       : escapeHtml(line.text);
     const transText = transLines && transLines[i] ? `<div class="lyric-trans">${escapeHtml(transLines[i])}</div>` : '';
-    chunks.push(`<div class="lyric-line ${cls}" data-l-idx="${i}" ${timeAttr}>${content}${transText}</div>`);
+    chunks.push(`<div class="lyric-line ${cls}" data-l-idx="${i}" ${timeAttr} ${sepAttr}>${content}${transText}</div>`);
 
     if (gapByAnchor.has(i)) {
       chunks.push(interludeMarkup(gapByAnchor.get(i)));
     }
   });
 
-  container.innerHTML = chunks.join('');
+  const curTrack = store.getCurrentTrack();
+  const isQuranLyrics = Boolean(
+    lyrics.source === 'quran' ||
+    lyrics.source === 'quran-plain' ||
+    (curTrack && detectQuranRecitation(curTrack))
+  );
+
+  // Extract surah jump chips from section divider lines ("── سورة ... ──")
+  const surahChips = [];
+  if (isQuranLyrics) {
+    lyrics.lines.forEach((ln, idx) => {
+      const m = String(ln.text || '').trim().match(/^──\s*(.+?)\s*──$/);
+      if (m) surahChips.push({ name: m[1].trim(), idx });
+    });
+  }
+
+  const ayahDock = isQuranLyrics
+    ? `
+      <div class="lyr-ayah-dock" data-ayah-search-bar>
+        ${surahChips.length > 1 ? `
+          <div class="lyr-surah-chips">
+            ${surahChips.map((s) => `<button class="lyr-surah-chip" type="button" data-jump-line="${s.idx}">${escapeHtml(s.name)}</button>`).join('')}
+          </div>
+        ` : ''}
+        <div class="lyr-ayah-search">
+          <svg class="lyr-ayah-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input class="lyr-ayah-input" type="search" dir="auto" data-ayah-search placeholder="${escapeHtml(t('panel.ayahSearchPlaceholder'))}" autocomplete="off" spellcheck="false" />
+          <button class="lyr-ayah-clear" type="button" data-ayah-clear aria-label="Clear" hidden>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>
+          </button>
+          <span class="lyr-ayah-count" data-ayah-count></span>
+          <button class="lyr-ayah-nav" type="button" data-ayah-prev aria-label="Previous" disabled>↑</button>
+          <button class="lyr-ayah-nav" type="button" data-ayah-next aria-label="Next" disabled>↓</button>
+        </div>
+      </div>
+    `
+    : '';
+
+  container.dataset.stepScroll = isQuranLyrics || lyrics.format === 'plain' ? '1' : '0';
+
+  // For Now Playing, mount the ayah dock directly above the bottom control bar (.np-footer slot)
+  if (container.id === 'np-lyrics') {
+    container.innerHTML = chunks.join('');
+    const slot = document.getElementById('np-ayah-dock-slot');
+    if (slot) {
+      if (ayahDock) {
+        slot.innerHTML = ayahDock;
+        slot.hidden = false;
+      } else {
+        slot.innerHTML = '';
+        slot.hidden = true;
+      }
+    }
+    return;
+  }
+
+  container.innerHTML = chunks.join('') + ayahDock;
 }
 
 /* Butter-smooth frame-rate-independent exponential-lerp lyric scroller */
@@ -130,6 +215,7 @@ function getScrollState(container) {
       targetY: 0,
       currentY: container.scrollTop,
       userPausedUntil: 0,
+      lastStepTs: 0,
       wired: false
     };
     scrollStates.set(container, state);
@@ -144,7 +230,35 @@ function getScrollState(container) {
       }
       state.currentY = container.scrollTop;
     };
-    container.addEventListener('wheel', pauseAuto, { passive: true });
+    const onWheel = (e) => {
+      if (e.target.closest('.lyr-related-list')) return;
+      if (container.dataset.stepScroll === '1' && !e.target.closest('[data-ayah-search-bar]')) {
+        const lines = [...container.querySelectorAll('.lyric-line')];
+        if (lines.length > 1 && Math.abs(e.deltaY) >= 4) {
+          e.preventDefault();
+          const now = performance.now();
+          if (now - state.lastStepTs < 190) return;
+          state.lastStepTs = now;
+          const dir = e.deltaY > 0 ? 1 : -1;
+          let curPos = lines.findIndex((el) => el.classList.contains('active'));
+          if (curPos === -1) curPos = dir > 0 ? -1 : lines.length;
+          const nextPos = Math.max(0, Math.min(lines.length - 1, curPos + dir));
+          const targetEl = lines[nextPos];
+          if (targetEl) {
+            state.userPausedUntil = 0;
+            lines.forEach((el, idx) => {
+              el.classList.toggle('active', idx === nextPos);
+              el.classList.toggle('past', idx < nextPos);
+            });
+            const desiredY = targetEl.offsetTop - container.clientHeight / 2 + targetEl.offsetHeight / 2;
+            smoothScrollTo(container, desiredY, false);
+          }
+          return;
+        }
+      }
+      pauseAuto();
+    };
+    container.addEventListener('wheel', onWheel, { passive: false });
     container.addEventListener('touchstart', pauseAuto, { passive: true });
     container.addEventListener('pointerdown', pauseAuto, { passive: true });
   }
@@ -411,11 +525,182 @@ export function initRightPanel(handlers) {
       const lrcBtn = e.target.closest('[data-action="import-lrc"]');
       if (lrcBtn) { handlers.openLrcPicker(); return; }
 
+      const relatedBtn = e.target.closest('[data-action="find-related"]');
+      if (relatedBtn) {
+        const curTrack = store.getCurrentTrack();
+        const wrap = relatedBtn.closest('.lyr-related-wrap');
+        const listEl = wrap?.querySelector('[data-related-list]');
+        if (!curTrack || !listEl || relatedBtn.disabled) return;
+        relatedBtn.disabled = true;
+        const origLabel = relatedBtn.textContent;
+        relatedBtn.textContent = t('panel.loadingRelated');
+        fetchRelatedPublicTracks({ title: curTrack.title, artist: curTrack.artist, limit: 6 })
+          .then((items) => {
+            if (!items.length) {
+              listEl.innerHTML = `<p class="lyr-related-empty">${escapeHtml(t('panel.relatedEmpty'))}</p>`;
+              return;
+            }
+            listEl.innerHTML = items.map((item) => `
+              <a class="lyr-related-row" href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer">
+                ${item.artwork ? `<img class="lyr-related-art" src="${escapeHtml(item.artwork)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.onerror=null;this.style.visibility='hidden';" />` : `<span class="lyr-related-art"></span>`}
+                <span class="lyr-related-meta">
+                  <span class="lyr-related-title">${escapeHtml(item.title)}</span>
+                  <span class="lyr-related-sub">${escapeHtml(item.artist || item.album || '')}</span>
+                </span>
+                <span class="lyr-related-badge">${escapeHtml(item.source)}</span>
+              </a>
+            `).join('');
+          })
+          .catch(() => {
+            listEl.innerHTML = `<p class="lyr-related-empty">${escapeHtml(t('panel.relatedEmpty'))}</p>`;
+          })
+          .finally(() => {
+            relatedBtn.disabled = false;
+            relatedBtn.textContent = origLabel;
+          });
+        return;
+      }
+
       const line = e.target.closest('.lyric-line[data-time]');
       if (line) {
         audioEngine.seek(Number(line.dataset.time));
+        return;
+      }
+      // Allow clicking any plain/recitation ayah line to highlight & smoothly center it
+      const plainLine = e.target.closest('.lyric-line');
+      if (plainLine && container.dataset.stepScroll === '1') {
+        const lines = [...container.querySelectorAll('.lyric-line')];
+        const nextPos = lines.indexOf(plainLine);
+        if (nextPos >= 0) {
+          const st = getScrollState(container);
+          st.userPausedUntil = 0;
+          lines.forEach((el, idx) => {
+            el.classList.toggle('active', idx === nextPos);
+            el.classList.toggle('past', idx < nextPos);
+          });
+          const desiredY = plainLine.offsetTop - container.clientHeight / 2 + plainLine.offsetHeight / 2;
+          smoothScrollTo(container, desiredY, false);
+        }
       }
     });
+
+    const getDockHost = () => (container.id === 'np-lyrics' ? document.getElementById('np-ayah-dock-slot') : container);
+
+    // Persian/Arabic-aware in-recitation ayah search + jump
+    const ayahMatchesMap = new WeakMap();
+    const jumpToAyahMatch = (targetIdx) => {
+      const stateObj = ayahMatchesMap.get(container);
+      if (!stateObj || !stateObj.matches.length) return;
+      const wrapped = ((targetIdx % stateObj.matches.length) + stateObj.matches.length) % stateObj.matches.length;
+      stateObj.cursor = wrapped;
+      const targetEl = stateObj.matches[wrapped];
+      const allLines = [...container.querySelectorAll('.lyric-line')];
+      const linePos = allLines.indexOf(targetEl);
+      if (linePos >= 0) {
+        const st = getScrollState(container);
+        st.userPausedUntil = 0;
+        allLines.forEach((el, idx) => {
+          el.classList.toggle('active', idx === linePos);
+          el.classList.toggle('past', idx < linePos);
+        });
+        const desiredY = targetEl.offsetTop - container.clientHeight / 2 + targetEl.offsetHeight / 2;
+        smoothScrollTo(container, desiredY, false);
+      }
+      const dockHost = getDockHost();
+      const countEl = dockHost?.querySelector('[data-ayah-count]');
+      if (countEl) countEl.textContent = `${wrapped + 1}/${stateObj.matches.length}`;
+    };
+
+    const runAyahSearch = (rawQuery) => {
+      const q = normArabic(rawQuery || '');
+      const allLines = [...container.querySelectorAll('.lyric-line')];
+      const dockHost = getDockHost();
+      const countEl = dockHost?.querySelector('[data-ayah-count]');
+      const prevBtn = dockHost?.querySelector('[data-ayah-prev]');
+      const nextBtn = dockHost?.querySelector('[data-ayah-next]');
+      const clearBtn = dockHost?.querySelector('[data-ayah-clear]');
+      if (clearBtn) clearBtn.hidden = !String(rawQuery || '').length;
+      allLines.forEach((el) => el.classList.remove('ayah-match'));
+
+      if (!q) {
+        ayahMatchesMap.set(container, { matches: [], cursor: -1 });
+        if (countEl) countEl.textContent = '';
+        if (prevBtn) prevBtn.disabled = true;
+        if (nextBtn) nextBtn.disabled = true;
+        return;
+      }
+
+      const matches = allLines.filter((el) => normArabic(el.textContent || '').includes(q));
+      matches.forEach((el) => el.classList.add('ayah-match'));
+      ayahMatchesMap.set(container, { matches, cursor: 0 });
+      if (prevBtn) prevBtn.disabled = matches.length <= 1;
+      if (nextBtn) nextBtn.disabled = matches.length <= 1;
+      if (!matches.length) {
+        if (countEl) countEl.textContent = t('panel.ayahNoMatch');
+        return;
+      }
+      jumpToAyahMatch(0);
+    };
+
+    const bindDockEvents = (host) => {
+      if (!host) return;
+      host.addEventListener('input', (e) => {
+        const input = e.target.closest('[data-ayah-search]');
+        if (input) runAyahSearch(input.value);
+      });
+      host.addEventListener('keydown', (e) => {
+        const input = e.target.closest('[data-ayah-search]');
+        if (!input) return;
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          const st = ayahMatchesMap.get(container);
+          if (st && st.matches.length) jumpToAyahMatch(st.cursor + (e.shiftKey ? -1 : 1));
+        }
+      });
+      host.addEventListener('click', (e) => {
+        if (e.target.closest('[data-ayah-clear]')) {
+          const input = host.querySelector('[data-ayah-search]');
+          if (input) {
+            input.value = '';
+            runAyahSearch('');
+            input.focus();
+          }
+          return;
+        }
+        const jumpChip = e.target.closest('[data-jump-line]');
+        if (jumpChip) {
+          const lineIdx = Number(jumpChip.dataset.jumpLine);
+          const targetEl = container.querySelector(`.lyric-line[data-l-idx="${lineIdx}"]`);
+          if (targetEl) {
+            const allLines = [...container.querySelectorAll('.lyric-line')];
+            const pos = allLines.indexOf(targetEl);
+            const st = getScrollState(container);
+            st.userPausedUntil = 0;
+            if (pos >= 0) {
+              allLines.forEach((el, idx) => {
+                el.classList.toggle('active', idx === pos);
+                el.classList.toggle('past', idx < pos);
+              });
+            }
+            const desiredY = targetEl.offsetTop - Math.min(80, container.clientHeight * 0.22);
+            smoothScrollTo(container, desiredY, false);
+          }
+          return;
+        }
+        if (e.target.closest('[data-ayah-prev]')) {
+          const st = ayahMatchesMap.get(container);
+          if (st && st.matches.length) jumpToAyahMatch(st.cursor - 1);
+        } else if (e.target.closest('[data-ayah-next]')) {
+          const st = ayahMatchesMap.get(container);
+          if (st && st.matches.length) jumpToAyahMatch(st.cursor + 1);
+        }
+      });
+    };
+
+    bindDockEvents(container);
+    if (container.id === 'np-lyrics') {
+      bindDockEvents(document.getElementById('np-ayah-dock-slot'));
+    }
   });
 
   // Queue interactions (click to play + smooth FLIP animated drag reorder) — shared by desktop sidebar & mobile Now Playing
@@ -545,6 +830,103 @@ export function initRightPanel(handlers) {
       updateActiveLyricHighlight(npLyrics, activeIdx);
     }
   };
+
+  // Floating Related Tracks popover (accessible from .np-dock even when lyrics are present)
+  const relBtn = document.getElementById('np-related-btn');
+  const relPop = document.getElementById('np-related-popover');
+  let relLoadedForTrackId = null;
+
+  const closeRelatedPopover = () => {
+    if (!relPop || !relBtn) return;
+    relPop.hidden = true;
+    relBtn.classList.remove('active');
+    relBtn.setAttribute('aria-expanded', 'false');
+  };
+
+  const renderRelatedPopover = (curTrack) => {
+    if (!relPop) return;
+    if (!curTrack) {
+      relPop.innerHTML = `<div class="np-rel-head"><span class="np-rel-title">${escapeHtml(t('panel.relatedShort'))}</span><button class="np-rel-close" type="button" data-rel-close aria-label="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg></button></div><p class="lyr-related-empty">${escapeHtml(t('panel.relatedEmpty'))}</p>`;
+      return;
+    }
+    const links = buildPublicSearchLinks(curTrack);
+    relPop.innerHTML = `
+      <div class="np-rel-head">
+        <span class="np-rel-title">${escapeHtml(t('panel.findRelated'))}</span>
+        <button class="np-rel-close" type="button" data-rel-close aria-label="Close">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"/></svg>
+        </button>
+      </div>
+      ${links.length ? `
+        <div class="lyr-related-chips">
+          ${links.map((lnk) => `<a class="lyr-related-chip" href="${escapeHtml(lnk.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(lnk.label)} ↗</a>`).join('')}
+        </div>
+      ` : ''}
+      <div class="lyr-related-list" data-pop-related-list>
+        <p class="lyr-related-empty">${escapeHtml(t('panel.loadingRelated'))}</p>
+      </div>
+    `;
+    const listEl = relPop.querySelector('[data-pop-related-list]');
+    const tid = curTrack.id;
+    fetchRelatedPublicTracks({ title: curTrack.title, artist: curTrack.artist, limit: 8 })
+      .then((items) => {
+        if (!listEl || relLoadedForTrackId !== tid) return;
+        if (!items.length) {
+          listEl.innerHTML = `<p class="lyr-related-empty">${escapeHtml(t('panel.relatedEmpty'))}</p>`;
+          return;
+        }
+        listEl.innerHTML = items.map((item) => `
+          <a class="lyr-related-row" href="${escapeHtml(item.url)}" target="_blank" rel="noopener noreferrer">
+            ${item.artwork ? `<img class="lyr-related-art" src="${escapeHtml(item.artwork)}" alt="" loading="lazy" referrerpolicy="no-referrer" onerror="this.onerror=null;this.style.visibility='hidden';" />` : `<span class="lyr-related-art"></span>`}
+            <span class="lyr-related-meta">
+              <span class="lyr-related-title">${escapeHtml(item.title)}</span>
+              <span class="lyr-related-sub">${escapeHtml(item.artist || item.album || '')}</span>
+            </span>
+            <span class="lyr-related-badge">${escapeHtml(item.source)}</span>
+          </a>
+        `).join('');
+      })
+      .catch(() => {
+        if (listEl && relLoadedForTrackId === tid) {
+          listEl.innerHTML = `<p class="lyr-related-empty">${escapeHtml(t('panel.relatedEmpty'))}</p>`;
+        }
+      });
+  };
+
+  relBtn?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    if (!relPop) return;
+    const willOpen = relPop.hidden;
+    if (!willOpen) {
+      closeRelatedPopover();
+      return;
+    }
+    const curTrack = store.getCurrentTrack();
+    const tid = curTrack?.id || null;
+    if (relLoadedForTrackId !== tid) {
+      relLoadedForTrackId = tid;
+      renderRelatedPopover(curTrack);
+    }
+    relPop.hidden = false;
+    relBtn.classList.add('active');
+    relBtn.setAttribute('aria-expanded', 'true');
+  });
+
+  relPop?.addEventListener('click', (e) => {
+    if (e.target.closest('[data-rel-close]')) closeRelatedPopover();
+  });
+  document.addEventListener('click', (e) => {
+    if (relPop && !relPop.hidden && !relPop.contains(e.target) && !relBtn?.contains(e.target)) {
+      closeRelatedPopover();
+    }
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && relPop && !relPop.hidden) closeRelatedPopover();
+  });
+  bus.on('state:currentTrackId', () => {
+    relLoadedForTrackId = null;
+    if (relPop && !relPop.hidden) closeRelatedPopover();
+  });
 
   bus.on('state:lyrics', refreshLyrics);
   bus.on('state:lyricsTranslation', refreshLyrics);
