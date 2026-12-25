@@ -1,2 +1,11 @@
 scripts/Exporter.py
 scripts/aggregate.config.json
+node_modules/
+www/
+release/
+*.keystore
+*.jks
+android/.gradle/
+android/app/build/
+android/build/
+android/local.properties

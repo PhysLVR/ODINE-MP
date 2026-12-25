@@ -1,0 +1,12 @@
+{
+  "appId": "com.physlvr.odine",
+  "appName": "ODINE",
+  "webDir": "www",
+  "server": {
+    "androidScheme": "https"
+  },
+  "android": {
+    "backgroundColor": "#0b0e14",
+    "allowMixedContent": false
+  }
+}
