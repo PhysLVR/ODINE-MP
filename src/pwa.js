@@ -8,8 +8,18 @@ let deferredPrompt = null;
 let installed = false;
 const listeners = new Set();
 
+export function isNativeCapacitor() {
+  return Boolean(
+    typeof window !== 'undefined' &&
+    window.Capacitor &&
+    typeof window.Capacitor.isNativePlatform === 'function' &&
+    window.Capacitor.isNativePlatform()
+  );
+}
+
 export function isStandaloneMode() {
   return (
+    isNativeCapacitor() ||
     (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
     window.navigator.standalone === true
   );
@@ -21,11 +31,12 @@ export function isIOSDevice() {
 }
 
 export function canPromptInstall() {
+  if (isNativeCapacitor()) return false;
   return Boolean(deferredPrompt || window.__odineInstallPrompt);
 }
 
 export function isAppInstalled() {
-  return installed || isStandaloneMode();
+  return isNativeCapacitor() || installed || isStandaloneMode();
 }
 
 function emit() {
@@ -69,6 +80,7 @@ export async function promptInstall() {
 }
 
 export function initPwaInstall() {
+  if (isNativeCapacitor()) return;
   if (window.__odineInstallPrompt) deferredPrompt = window.__odineInstallPrompt;
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();

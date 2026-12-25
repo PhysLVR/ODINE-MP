@@ -46,6 +46,85 @@ jobs:
           npm ci
           npm run cap:sync
 
+      - name: Replace Capacitor default icons & splash with ODINE branding
+        run: |
+          python3 -m pip install --quiet pillow
+          python3 - <<'EOF'
+          import os
+          from PIL import Image, ImageDraw
+
+          res_dir = "android/app/src/main/res"
+          icon_path = "assets/icons/icon-512.png"
+          mask_path = "assets/icons/maskable-512.png" if os.path.exists("assets/icons/maskable-512.png") else icon_path
+
+          icon = Image.open(icon_path).convert("RGBA")
+          mask = Image.open(mask_path).convert("RGBA")
+          bg_color = (11, 14, 20, 255)  # #0b0e14
+
+          # 1. Launcher icons
+          mipmap_sizes = {
+              "mipmap-mdpi": (48, 108),
+              "mipmap-hdpi": (72, 162),
+              "mipmap-xhdpi": (96, 216),
+              "mipmap-xxhdpi": (144, 324),
+              "mipmap-xxxhdpi": (192, 432),
+          }
+
+          for folder, (legacy_px, fg_px) in mipmap_sizes.items():
+              out_dir = os.path.join(res_dir, folder)
+              if not os.path.isdir(out_dir):
+                  continue
+              # Square launcher icon
+              sq = icon.resize((legacy_px, legacy_px), Image.LANCZOS)
+              sq.save(os.path.join(out_dir, "ic_launcher.png"))
+
+              # Round launcher icon
+              rd = Image.new("RGBA", (legacy_px, legacy_px), (0, 0, 0, 0))
+              circ_mask = Image.new("L", (legacy_px, legacy_px), 0)
+              ImageDraw.Draw(circ_mask).ellipse((0, 0, legacy_px - 1, legacy_px - 1), fill=255)
+              rd.paste(sq, (0, 0), circ_mask)
+              rd.save(os.path.join(out_dir, "ic_launcher_round.png"))
+
+              # Adaptive icon foreground (centered with safe padding)
+              fg = Image.new("RGBA", (fg_px, fg_px), (0, 0, 0, 0))
+              inner_px = int(fg_px * 0.66)
+              inner = mask.resize((inner_px, inner_px), Image.LANCZOS)
+              offset = (fg_px - inner_px) // 2
+              fg.paste(inner, (offset, offset), inner)
+              fg.save(os.path.join(out_dir, "ic_launcher_foreground.png"))
+
+          # 2. Solid dark adaptive icon background
+          bg_xml = os.path.join(res_dir, "drawable", "ic_launcher_background.xml")
+          if os.path.exists(bg_xml):
+              with open(bg_xml, "w", encoding="utf-8") as f:
+                  f.write('''<?xml version="1.0" encoding="utf-8"?>
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp"
+              android:height="108dp"
+              android:viewportWidth="108"
+              android:viewportHeight="108">
+              <path
+                  android:fillColor="#0b0e14"
+                  android:pathData="M0,0h108v108h-108z" />
+          </vector>
+          ''')
+
+          # 3. Replace every splash.png with dark centered ODINE icon
+          for root, _, files in os.walk(res_dir):
+              for fn in files:
+                  if fn == "splash.png":
+                      p = os.path.join(root, fn)
+                      with Image.open(p) as existing:
+                          w, h = existing.size
+                      splash = Image.new("RGBA", (w, h), bg_color)
+                      logo_size = max(96, int(min(w, h) * 0.32))
+                      logo = icon.resize((logo_size, logo_size), Image.LANCZOS)
+                      splash.paste(logo, ((w - logo_size) // 2, (h - logo_size) // 2), logo)
+                      splash.save(p)
+
+          print("Successfully replaced all Capacitor default icons and splash screens with ODINE branding.")
+          EOF
+
       - name: Make Gradle wrapper executable
         run: chmod +x android/gradlew
 

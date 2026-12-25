@@ -49,7 +49,7 @@ import { stats } from "./core/stats.js";
 import { initBatchLyricsModal } from "./ui/batchLyricsModal.js";
 import { router } from "./core/router.js";
 import { multiSelect } from "./ui/multiSelect.js";
-import { initPwaInstall } from "./pwa.js";
+import { initPwaInstall, isNativeCapacitor } from "./pwa.js";
 
 /**
  * ODINE — Application Bootstrap & Orchestrator
@@ -211,9 +211,9 @@ async function importFiles(fileList) {
 }
 
 function openClassicFolderPicker(folderInput) {
-  // iOS Safari has no functional folder picker — multi-file selection is the only path.
-  if (isIOS()) {
-    showToast(importMsg("iosHint"));
+  // iOS Safari and Capacitor Android WebView cannot safely use webkitdirectory — use multi-file picker.
+  if (isNativeCapacitor() || isIOS()) {
+    if (isIOS()) showToast(importMsg("iosHint"));
     document.getElementById("file-input-audio")?.click();
     return;
   }
@@ -226,7 +226,7 @@ function openClassicFolderPicker(folderInput) {
 async function openNativeOrFallbackFolder(folderInput) {
   // Classic path runs SYNCHRONOUSLY inside the tap gesture (mobile file inputs
   // ignore .click() once transient user activation is gone).
-  if (forceClassicFolder || !supportsNativeDirectoryPicker()) {
+  if (isNativeCapacitor() || forceClassicFolder || !supportsNativeDirectoryPicker()) {
     openClassicFolderPicker(folderInput);
     return;
   }
@@ -1888,7 +1888,7 @@ async function boot() {
 
   // 8. PWA install prompt + Service Worker for offline use
   initPwaInstall();
-  if ("serviceWorker" in navigator && location.protocol !== "file:") {
+  if (!isNativeCapacitor() && "serviceWorker" in navigator && location.protocol !== "file:") {
     const swBase = location.pathname.startsWith("/ODINE-MP")
       ? "/ODINE-MP/"
       : "./";
