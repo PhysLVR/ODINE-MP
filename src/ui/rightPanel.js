@@ -21,6 +21,7 @@ function getSourceLabel(source) {
     case 'sidecar-lrc': return t('panel.srcSidecarLrc');
     case 'lrclib': return t('panel.srcLrclib');
     case 'karalyr': return t('panel.srcKaralyr');
+    case 'lyricsplus': return t('panel.srcLyricsplus');
     case 'quran': return t('panel.srcQuran');
     case 'quran-plain': return t('panel.srcQuranPlain');
     case 'netease': return 'NetEase';
@@ -128,10 +129,11 @@ export function renderLyricsInto(container) {
         : i < activeIdx
     );
     const isSurahSep = /^──\s*.+\s*──$/.test(String(line.text || '').trim());
-    const cls = `${isActive ? 'active' : isPast ? 'past' : ''}${isSurahSep ? ' lyric-surah-sep' : ''}`.trim();
+    const hasWords = Array.isArray(line.words) && line.words.length > 0;
+    const cls = `${isActive ? 'active' : isPast ? 'past' : ''}${isSurahSep ? ' lyric-surah-sep' : ''}${hasWords ? ' is-enhanced' : ''}`.trim();
     const timeAttr = line.time !== null ? `data-time="${line.time}"` : '';
     const sepAttr = isSurahSep ? 'data-surah-sep="1"' : '';
-    const content = line.words
+    const content = hasWords
       ? line.words.map((w, wi) => `<span class="l-word" data-w-idx="${wi}">${escapeHtml(w.text)}</span>`).join('')
       : escapeHtml(line.text);
     const transText = transLines && transLines[i] ? `<div class="lyric-trans">${escapeHtml(transLines[i])}</div>` : '';
@@ -353,6 +355,11 @@ export function updateActiveLyricHighlight(container, activeIdx, instant = false
 
     el.classList.toggle('past', isPast);
     el.classList.toggle('active', isActive);
+    if (!isActive && el.classList.contains('is-enhanced')) {
+      el.querySelectorAll('.l-word').forEach((w) => {
+        w.classList.remove('past', 'current');
+      });
+    }
     if (isActive && !target) target = el;
   });
 

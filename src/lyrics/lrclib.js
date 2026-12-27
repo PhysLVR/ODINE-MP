@@ -85,11 +85,143 @@ function getPrimaryArtist(str = '') {
     ?.trim() || '';
 }
 
+function formatMsTimestamp(ms) {
+  const safe = Math.max(0, Math.round(Number(ms) || 0));
+  const mins = Math.floor(safe / 60000);
+  const secs = Math.floor((safe % 60000) / 1000);
+  const millis = safe % 1000;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${String(millis).padStart(3, '0')}`;
+}
+
+function unquoteYaml(val = '') {
+  const s = String(val).trim();
+  if ((s.startsWith("'") && s.endsWith("'")) || (s.startsWith('"') && s.endsWith('"'))) {
+    return s.slice(1, -1).replace(/''/g, "'").replace(/\\"/g, '"');
+  }
+  return s;
+}
+
+/**
+ * Lightweight zero-dependency parser for LRCLIB's Lyricsfile 1.0 YAML.
+ * Extracts lines[].words[] word-level timestamps and converts them to Enhanced LRC.
+ */
+function parseLyricsfileToEnhancedLrc(yamlText) {
+  if (!yamlText || typeof yamlText !== 'string') return null;
+  const rows = yamlText.replace(/\r\n?/g, '\n').split('\n');
+  let inLines = false;
+  let inWords = false;
+  let currentLine = null;
+  let currentWord = null;
+  const lines = [];
+
+  const flushWord = () => {
+    if (currentWord && currentLine) {
+      currentLine.words.push(currentWord);
+    }
+    currentWord = null;
+  };
+  const flushLine = () => {
+    flushWord();
+    if (currentLine) {
+      lines.push(currentLine);
+    }
+    currentLine = null;
+  };
+
+  for (const raw of rows) {
+    if (!raw.trim() || raw.trim().startsWith('#')) continue;
+    const indent = raw.search(/\S/);
+    const trimmed = raw.trim();
+
+    if (indent === 0) {
+      if (trimmed === 'lines:') {
+        inLines = true;
+        inWords = false;
+      } else if (inLines) {
+        flushLine();
+        inLines = false;
+        inWords = false;
+      }
+      continue;
+    }
+
+    if (!inLines) continue;
+
+    // New line entry (typically 2 spaces indent)
+    if (indent <= 2 && trimmed.startsWith('- ')) {
+      flushLine();
+      inWords = false;
+      currentLine = { text: '', startMs: null, words: [] };
+      const kv = trimmed.slice(2).match(/^([a-zA-Z_]+):\s*(.*)$/);
+      if (kv) {
+        const [, k, v] = kv;
+        if (k === 'text') currentLine.text = unquoteYaml(v);
+        else if (k === 'start_ms') currentLine.startMs = Number(v);
+      }
+      continue;
+    }
+
+    if (!currentLine) continue;
+
+    if (trimmed === 'words:') {
+      inWords = true;
+      continue;
+    }
+
+    if (inWords && trimmed.startsWith('- ')) {
+      flushWord();
+      currentWord = { text: '', startMs: null };
+      const kv = trimmed.slice(2).match(/^([a-zA-Z_]+):\s*(.*)$/);
+      if (kv) {
+        const [, k, v] = kv;
+        if (k === 'text') currentWord.text = unquoteYaml(v);
+        else if (k === 'start_ms') currentWord.startMs = Number(v);
+      }
+      continue;
+    }
+
+    const kv = trimmed.match(/^([a-zA-Z_]+):\s*(.*)$/);
+    if (!kv) continue;
+    const [, k, v] = kv;
+
+    if (inWords && currentWord && indent >= 6) {
+      if (k === 'text') currentWord.text = unquoteYaml(v);
+      else if (k === 'start_ms') currentWord.startMs = Number(v);
+    } else if (indent <= 5) {
+      if (inWords) {
+        flushWord();
+        inWords = false;
+      }
+      if (k === 'text') currentLine.text = unquoteYaml(v);
+      else if (k === 'start_ms') currentLine.startMs = Number(v);
+    }
+  }
+  flushLine();
+
+  let hasWordTiming = false;
+  const out = [];
+  for (const ln of lines) {
+    if (!Number.isFinite(ln.startMs)) continue;
+    const lineTag = `[${formatMsTimestamp(ln.startMs)}]`;
+    const validWords = ln.words.filter((w) => w.text.length > 0 && Number.isFinite(w.startMs));
+    if (validWords.length > 0) {
+      hasWordTiming = true;
+      out.push(`${lineTag}${validWords.map((w) => `<${formatMsTimestamp(w.startMs)}>${w.text}`).join('')}`);
+    } else if (ln.text && ln.text.trim()) {
+      out.push(`${lineTag}${ln.text.trim()}`);
+    }
+  }
+
+  if (!hasWordTiming || !out.length) return null;
+  return out.join('\n');
+}
+
 function scoreCandidate(item, targetDuration, targetTitle = '', targetArtist = '') {
   if (!item || item.instrumental) return -1;
   let score = 0;
 
-  if (item.syncedLyrics && item.syncedLyrics.trim()) score += 60;
+  if (item.hasWordSync && item.lyricsfile) score += 85;
+  else if (item.syncedLyrics && item.syncedLyrics.trim()) score += 60;
   else if (item.plainLyrics && item.plainLyrics.trim()) score += 20;
   else return -1;
 
@@ -144,6 +276,21 @@ const MIN_ACCEPT_SCORE = 80;
 
 function normalizeRecord(rec, source = 'lrclib') {
   if (!rec) return null;
+  if (rec.hasWordSync && rec.lyricsfile) {
+    const enhanced = parseLyricsfileToEnhancedLrc(rec.lyricsfile);
+    if (enhanced) {
+      return {
+        id: rec.id,
+        title: rec.trackName || rec.name || '',
+        artist: rec.artistName || '',
+        album: rec.albumName || '',
+        duration: rec.duration || 0,
+        raw: enhanced,
+        format: 'enhanced',
+        source
+      };
+    }
+  }
   const synced = rec.syncedLyrics?.trim() || null;
   const plain = rec.plainLyrics?.trim() || null;
   if (!synced && !plain) return null;
@@ -210,8 +357,9 @@ async function queryCompatibleApi(baseUrl, source, { title, artist, album, durat
     if (exact?.instrumental) {
       return { instrumental: true, source, title: exact.trackName || title, artist: exact.artistName || artist };
     }
-    if (exact?.syncedLyrics?.trim() && scoreCandidate(exact, duration, title, artist) >= MIN_ACCEPT_SCORE) {
-      return normalizeRecord(exact, source);
+    if ((exact?.hasWordSync || exact?.syncedLyrics?.trim()) && scoreCandidate(exact, duration, title, artist) >= MIN_ACCEPT_SCORE) {
+      const normExact = normalizeRecord(exact, source);
+      if (normExact?.format === 'enhanced' || normExact?.format === 'synced') return normExact;
     }
     const exactFallback = exact && scoreCandidate(exact, duration, title, artist) >= MIN_ACCEPT_SCORE
       ? normalizeRecord(exact, source)
@@ -219,7 +367,7 @@ async function queryCompatibleApi(baseUrl, source, { title, artist, album, durat
 
     const results = await searchBase(baseUrl, { title, artist: primaryArtist || artist });
     const best = pickBest(results, duration, title, artist, source);
-    if (best?.format === 'synced') return best;
+    if (best?.format === 'enhanced' || best?.format === 'synced') return best;
 
     const broadQuery = primaryArtist ? `${primaryArtist} ${title}` : title;
     const broadVariants = expandPersianVariants(broadQuery, 5);
@@ -236,7 +384,7 @@ async function queryCompatibleApi(baseUrl, source, { title, artist, album, durat
       }
     }
     const broadBest = pickBest(broadResults, duration, title, artist, source);
-    if (broadBest?.format === 'synced') return broadBest;
+    if (broadBest?.format === 'enhanced' || broadBest?.format === 'synced') return broadBest;
     return exactFallback || best || broadBest || null;
   }
 
@@ -258,8 +406,8 @@ async function queryCompatibleApi(baseUrl, source, { title, artist, album, durat
 }
 
 /**
- * Automatically finds the best synced (or plain) lyrics match for a track.
- * Tries LRCLIB -> Karalyr (CORS-open LRCLIB-compatible) -> NetEase proxy (if available).
+ * Automatically finds the best enhanced (word-synced), synced, or plain lyrics match.
+ * Tries LRCLIB (Lyricsfile + LRC) -> Karalyr -> NetEase proxy (if available).
  */
 export async function fetchBestLyricsFromLrclib({ title = '', artist = '', album = '', duration = 0 } = {}) {
   const cleanTitle = cleanQueryPart(title);
@@ -272,7 +420,7 @@ export async function fetchBestLyricsFromLrclib({ title = '', artist = '', album
 
   // 1. Primary: LRCLIB
   const lrcResult = await queryCompatibleApi(LRCLIB_BASE, 'lrclib', opts);
-  if (lrcResult?.instrumental || lrcResult?.format === 'synced') return lrcResult;
+  if (lrcResult?.instrumental || lrcResult?.format === 'enhanced' || lrcResult?.format === 'synced') return lrcResult;
 
   // 2. Secondary: Karalyr (free, CORS-enabled, no proxy needed — great fallback on GitHub Pages)
   const karalyrResult = await queryCompatibleApi(KARALYR_BASE, 'karalyr', opts);

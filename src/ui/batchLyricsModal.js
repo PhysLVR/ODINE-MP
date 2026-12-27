@@ -152,9 +152,11 @@ batchStopBtn?.addEventListener('click', () => {
 
 // Resilient fetcher: exponential backoff retry + automatic cross-source fallback
 const fetchLyricsResilient = async (trackId, primarySource, { lowData }) => {
-  const order = primarySource === 'netease'
-    ? ['netease', 'lrclib']
-    : (primarySource === 'lrclib' ? ['lrclib', 'netease'] : ['auto']);
+  const order = primarySource === 'lyricsplus'
+    ? ['lyricsplus', 'lrclib', 'netease']
+    : primarySource === 'netease'
+      ? ['netease', 'lrclib']
+      : (primarySource === 'lrclib' ? ['lrclib', 'lyricsplus', 'netease'] : ['auto']);
   let lastErr = null;
   for (let sIdx = 0; sIdx < order.length; sIdx++) {
     const targetSrc = order[sIdx];

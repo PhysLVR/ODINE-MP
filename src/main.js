@@ -19,6 +19,7 @@ import { createDemoTrackBlob, DEMO_LRC } from "./audio/demoSynth.js";
 import { parseLyrics, serializeToLrc } from "./lyrics/parser.js";
 import { LyricsController } from "./lyrics/controller.js";
 import { fetchBestLyricsFromLrclib } from "./lyrics/lrclib.js";
+import { fetchBestLyricsFromLyricsPlus } from "./lyrics/lyricsplus.js";
 import { detectQuranRecitation, fetchQuranLyrics } from "./lyrics/quran.js";
 import { fetchBestLyricsFromNetease } from "./lyrics/netease.js";
 import {
@@ -327,15 +328,17 @@ async function fetchLyricsBySource(
   const label =
     source === "quran"
       ? "Quran"
-      : source === "netease"
-        ? "NetEase"
-        : source === "lrclib"
-          ? isQuran
-            ? "Quran / LRCLIB"
-            : "LRCLIB / Karalyr"
-          : isQuran
-            ? "Quran / LRCLIB"
-            : "LRCLIB / Karalyr / NetEase";
+      : source === "lyricsplus"
+        ? "LyricsPlus"
+        : source === "netease"
+          ? "NetEase"
+          : source === "lrclib"
+            ? isQuran
+              ? "Quran / LRCLIB"
+              : "LRCLIB / Karalyr"
+            : isQuran
+              ? "Quran / LRCLIB"
+              : "LyricsPlus / LRCLIB / Karalyr / NetEase";
   if (!silent) {
     showToast(
       isQuran
@@ -354,6 +357,14 @@ async function fetchLyricsBySource(
       artist: track.artist,
       album: track.album,
       genre: track.genre,
+      duration: track.duration,
+    });
+  }
+  if (!result && (source === "lyricsplus" || (source === "auto" && !isQuran))) {
+    result = await fetchBestLyricsFromLyricsPlus({
+      title: track.title,
+      artist: track.artist,
+      album: track.album,
       duration: track.duration,
     });
   }
@@ -403,15 +414,24 @@ async function fetchLyricsBySource(
       const srcName =
         result.source === "quran"
           ? "Quran API"
-          : result.source === "karalyr"
-            ? "Karalyr"
-            : result.source === "netease"
-              ? "NetEase"
-              : "LRCLIB";
+          : result.source === "lyricsplus"
+            ? result.provider
+              ? `LyricsPlus (${result.provider})`
+              : "LyricsPlus"
+            : result.source === "karalyr"
+              ? "Karalyr"
+              : result.source === "netease"
+                ? "NetEase"
+                : "LRCLIB";
+      const fmtLabel =
+        result.format === "enhanced"
+          ? t("table.enhanced")
+          : result.format === "synced"
+            ? t("table.synced")
+            : t("table.plain");
       showToast(
         t("toasts.fetchSourceDone", {
-          format:
-            result.format === "synced" ? t("table.synced") : t("table.plain"),
+          format: fmtLabel,
           source: srcName,
         }),
       );

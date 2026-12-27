@@ -324,11 +324,26 @@ html[dir="rtl"] .lyric-line {
   transform: scale(1);
 }
 .lyric-line .l-word {
-  transition: color 0.14s var(--ease-out), opacity 0.14s var(--ease-out);
+  display: inline;
+  transition: color 0.16s var(--ease-out),
+              opacity 0.16s var(--ease-out),
+              text-shadow 0.2s var(--ease-out);
 }
+.lyric-line.is-enhanced.active .l-word {
+  opacity: 0.42;
+}
+.lyric-line.is-enhanced.active .l-word.past {
+  color: var(--text);
+  opacity: 1;
+}
+.lyric-line.is-enhanced.active .l-word.current,
 .lyric-line.active .l-word.past,
 .lyric-line.active .l-word.current {
   color: var(--accent);
+  opacity: 1;
+}
+.lyric-line.is-enhanced.active .l-word.current {
+  text-shadow: 0 0 18px color-mix(in srgb, var(--accent) 44%, transparent);
 }
 
 /* Instrumental / Interlude indicator (delayed reveal, graceful pre-lyric fade) */

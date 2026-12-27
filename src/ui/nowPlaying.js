@@ -455,6 +455,7 @@ export function initNowPlaying() {
     const openLyricsSourceMenu = () => {
       const isFa = store.get('settings').lang === 'fa';
       const items = [
+        { value: 'lyricsplus', label: isFa ? 'دریافت Enhanced (BetterLyrics / Bini)' : 'Fetch Enhanced (BetterLyrics / Bini)' },
         { value: 'lrclib', label: isFa ? 'دریافت از LRCLIB' : 'Fetch from LRCLIB' },
         { value: 'netease', label: isFa ? 'دریافت از NetEase' : 'Fetch from NetEase' },
         { value: 'auto', label: isFa ? 'جست‌وجوی ترکیبی' : 'Auto (All sources)' },

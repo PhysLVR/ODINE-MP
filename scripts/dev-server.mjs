@@ -38,8 +38,55 @@ function resolveSafePath(urlPath) {
   return target;
 }
 
-const server = http.createServer((req, res) => {
-  const filePath = resolveSafePath(req.url || '/');
+async function proxyUpstream(res, targetUrl) {
+  try {
+    const upstream = await fetch(targetUrl, {
+      method: 'GET',
+      headers: {
+        Accept: 'application/json, application/ttml+xml, text/plain, */*',
+        'User-Agent': 'ODINE-Music-Player/1.8.2'
+      }
+    });
+    const body = Buffer.from(await upstream.arrayBuffer());
+    res.writeHead(upstream.status, {
+      'Content-Type': upstream.headers.get('content-type') || 'application/json; charset=utf-8',
+      'Access-Control-Allow-Origin': '*',
+      'Cache-Control': 'no-cache'
+    });
+    res.end(body);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+const server = http.createServer(async (req, res) => {
+  const rawUrl = req.url || '/';
+  const qIdx = rawUrl.indexOf('?');
+  const qs = qIdx >= 0 ? rawUrl.slice(qIdx) : '';
+
+  if (rawUrl.startsWith('/api/betterlyrics/getLyrics')) {
+    const ok = await proxyUpstream(res, `https://api.betterlyrics.org/getLyrics${qs}`);
+    if (!ok) {
+      const okFb = await proxyUpstream(res, `https://lyrics-api.boidu.dev/getLyrics${qs}`);
+      if (!okFb) {
+        res.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*' });
+        res.end(JSON.stringify({ error: 'BetterLyrics upstream unavailable' }));
+      }
+    }
+    return;
+  }
+
+  if (rawUrl.startsWith('/api/binilyrics')) {
+    const ok = await proxyUpstream(res, `https://lyrics-api.binimum.org/${qs}`);
+    if (!ok) {
+      res.writeHead(502, { 'Content-Type': 'application/json; charset=utf-8', 'Access-Control-Allow-Origin': '*' });
+      res.end(JSON.stringify({ error: 'BiniLyrics upstream unavailable' }));
+    }
+    return;
+  }
+
+  const filePath = resolveSafePath(rawUrl);
   if (!filePath) {
     res.writeHead(403, { 'Content-Type': 'text/plain; charset=utf-8' });
     res.end('Forbidden');
