@@ -187,31 +187,93 @@ html[data-theme="cosmic"] .theme-toggle-btn {
 
 .search {
   position: relative;
+  display: flex;
+  align-items: center;
 }
-.search .icon {
+.search .icon,
+.search .search-icon {
   position: absolute;
-  inset-inline-start: 10px;
+  inset-inline-start: 11px;
   top: 50%;
   transform: translateY(-50%);
-  width: 16px;
-  height: 16px;
+  width: 15px;
+  height: 15px;
   color: var(--muted);
   pointer-events: none;
+  transition: color 0.18s ease, transform 0.18s ease;
+}
+.search:focus-within .icon,
+.search:focus-within .search-icon {
+  color: var(--accent);
+  transform: translateY(-50%) scale(1.06);
 }
 .search input {
   width: 220px;
-  height: 32px;
-  padding-inline-start: 32px;
-  padding-inline-end: 12px;
+  height: 34px;
+  padding-inline-start: 34px;
+  padding-inline-end: 32px;
   border: 1px solid var(--border);
   border-radius: var(--r-pill);
-  background: var(--panel);
+  background: color-mix(in srgb, var(--panel) 84%, transparent);
   color: var(--text);
   font-size: var(--fs-13);
-  transition: border-color 0.15s ease, width 0.2s ease;
+  outline: none;
+  transition: border-color 0.18s ease, box-shadow 0.2s ease, background-color 0.18s ease, width 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+/* Hide ugly native browser search clear (×) button */
+.search input::-webkit-search-decoration,
+.search input::-webkit-search-cancel-button,
+.search input::-webkit-search-results-button,
+.search input::-webkit-search-results-decoration,
+.lyr-ayah-input::-webkit-search-cancel-button {
+  -webkit-appearance: none;
+  appearance: none;
+  display: none;
 }
 .search input::placeholder { color: var(--muted); }
-.search input:focus-visible { border-color: var(--accent); outline: none; }
+.search input:hover {
+  border-color: color-mix(in srgb, var(--border-2) 85%, var(--accent) 15%);
+}
+.search input:focus,
+.search input:focus-visible {
+  width: 270px;
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--panel-2) 92%, transparent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 18%, transparent);
+  outline: none;
+}
+.search-clear {
+  position: absolute;
+  inset-inline-end: 6px;
+  top: 50%;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: none;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: color-mix(in srgb, var(--text) 10%, transparent);
+  color: var(--dim);
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(-50%) scale(0.72);
+  transition: opacity 0.16s ease, transform 0.2s cubic-bezier(0.22, 1, 0.36, 1), background-color 0.16s ease, color 0.16s ease;
+}
+.search.has-value .search-clear {
+  opacity: 1;
+  pointer-events: auto;
+  transform: translateY(-50%) scale(1);
+}
+.search-clear:hover {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: var(--accent);
+}
+.search-clear:active {
+  transform: translateY(-50%) scale(0.88);
+}
 
 /* ── Sidebar ──
    Drawer backdrop: pure dim — full-screen backdrop-filter looked broken on

@@ -1307,17 +1307,63 @@ async function boot() {
     }, 120),
   );
 
-  // Search input
+  // Search input & clear button
   const searchInput = document.getElementById("search-input");
-  searchInput?.addEventListener(
-    "input",
-    debounce((e) => {
-      store.set("searchQuery", e.target.value);
-      if (store.get("view") === "home" && e.target.value.trim()) {
-        router.navigate("#/songs", { replace: true });
+  const searchClearBtn = document.getElementById("search-clear");
+  const searchWrap = searchInput?.closest(".search");
+  const syncSearchHasValue = (val) => {
+    searchWrap?.classList.toggle("has-value", Boolean(val && val.length > 0));
+  };
+  const applySearchNow = (val) => {
+    syncSearchHasValue(val);
+    store.set("searchQuery", val);
+    if (store.get("view") === "home" && val.trim()) {
+      router.navigate("#/songs", { replace: true });
+    }
+  };
+  const debouncedSearch = debounce((val) => {
+    store.set("searchQuery", val);
+    if (store.get("view") === "home" && val.trim()) {
+      router.navigate("#/songs", { replace: true });
+    }
+  }, 120);
+
+  if (searchInput) {
+    syncSearchHasValue(searchInput.value);
+    searchInput.addEventListener("input", (e) => {
+      const val = e.target.value;
+      syncSearchHasValue(val);
+      if (!val) {
+        applySearchNow("");
+      } else {
+        debouncedSearch(val);
       }
-    }, 140),
-  );
+    });
+    searchInput.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        if (searchInput.value) {
+          e.preventDefault();
+          searchInput.value = "";
+          applySearchNow("");
+        } else {
+          searchInput.blur();
+        }
+      }
+    });
+    searchClearBtn?.addEventListener("click", (e) => {
+      e.preventDefault();
+      searchInput.value = "";
+      applySearchNow("");
+      searchInput.focus();
+    });
+    bus.on("state:searchQuery", (q) => {
+      const next = typeof q === "string" ? q : "";
+      if (document.activeElement !== searchInput && searchInput.value !== next) {
+        searchInput.value = next;
+      }
+      syncSearchHasValue(searchInput.value);
+    });
+  }
 
   // Drag & Drop anywhere on window (with native folder traversal!)
   const dropOverlay = document.getElementById("drop-overlay");

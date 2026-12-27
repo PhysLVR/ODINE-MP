@@ -690,14 +690,29 @@
 
         <div class="topnav-actions">
           <div class="search" data-region="search" role="search">
-            <svg class="icon" aria-hidden="true"><use href="#i-search" /></svg>
+            <svg class="icon search-icon" aria-hidden="true"><use href="#i-search" /></svg>
             <input
               id="search-input"
               type="search"
+              dir="auto"
+              autocomplete="off"
+              spellcheck="false"
               data-i18n-placeholder="nav.searchPlaceholder"
               placeholder="جست‌وجوی آهنگ، آلبوم، هنرمند…"
               aria-label="Search"
             />
+            <button
+              class="search-clear"
+              id="search-clear"
+              type="button"
+              aria-label="پاک کردن جستجو"
+              title="پاک کردن (Esc)"
+              tabindex="-1"
+            >
+              <svg viewBox="0 0 24 24" width="13" height="13" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M18 6 6 18M6 6l12 12" />
+              </svg>
+            </button>
           </div>
 
           <button
