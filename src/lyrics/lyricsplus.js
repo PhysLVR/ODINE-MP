@@ -1,15 +1,17 @@
 /**
  * ODINE — Zero-Dependency Free Enhanced Lyrics Aggregator
- * Replaces dead/suspended community LyricsPlus mirrors with active free sources:
- *  1. BetterLyrics TTML API (api.betterlyrics.org / lyrics-api.boidu.dev)
- *  2. BiniLyrics / lrc.red TTML API (lyrics-api.binimum.org)
- *  3. Optional user-configured LyricsPlus v2 server (only if explicitly set)
+ * Uses CORS-safe free word-synced sources so GitHub Pages and static deploys work cleanly:
+ *  1. Optional user-configured LyricsPlus v2 server
+ *  2. BetterLyrics TTML API (only via local dev proxy /api/betterlyrics or custom proxy —
+ *     skipped directly on public browser origins because api.betterlyrics.org / boidu.dev block CORS)
+ *  3. BiniLyrics / lrc.red TTML API (lyrics-api.binimum.org)
+ *  4. Public LyricsPlus v2 multi-mirror pool (word-level syllabus JSON)
  *
  * Converts Apple-style TTML and LyricsPlus JSON directly into Enhanced LRC:
  *   [mm:ss.xxx]<mm:ss.xxx>word1 <mm:ss.xxx>word2
  * so they integrate natively with ODINE's parser, IndexedDB cache, and renderer.
  *
- * Note: LRCLIB's new word-synced Lyricsfile YAML format is handled directly
+ * Note: LRCLIB's word-synced Lyricsfile YAML format is handled directly
  * inside src/lyrics/lrclib.js (zero CORS issues, open community database).
  */
 
@@ -18,7 +20,42 @@ const BETTER_LYRICS_URLS = [
   'https://lyrics-api.boidu.dev'
 ];
 const BINIMUM_API_URL = 'https://lyrics-api.binimum.org';
-const REQUEST_TIMEOUT_MS = 7000;
+const PUBLIC_LYRICSPLUS_URLS = [
+  'https://lyricsplus.binimum.org',
+  'https://lyricsplus.atomix.one',
+  'https://lyricsplus-seven.vercel.app',
+  'https://lyricsplus.prjktla.workers.dev',
+  'https://lyrics-plus-backend.vercel.app'
+];
+const REQUEST_TIMEOUT_MS = 6000;
+const HOST_COOLDOWN_MS = 5 * 60 * 1000;
+
+// Tracks hosts that failed due to CORS/network/timeout/5xx so we don't spam errors every song
+const hostCooldowns = new Map();
+
+function getHostKey(url) {
+  try {
+    return new URL(url, typeof window !== 'undefined' ? window.location.href : 'http://localhost').origin;
+  } catch {
+    return url;
+  }
+}
+
+function isHostCoolingDown(baseUrl) {
+  const key = getHostKey(baseUrl);
+  const until = hostCooldowns.get(key);
+  if (!until) return false;
+  if (Date.now() >= until) {
+    hostCooldowns.delete(key);
+    return false;
+  }
+  return true;
+}
+
+function markHostFailed(baseUrl) {
+  const key = getHostKey(baseUrl);
+  hostCooldowns.set(key, Date.now() + HOST_COOLDOWN_MS);
+}
 
 function cleanQueryPart(str = '') {
   return String(str)
@@ -75,6 +112,19 @@ function getCustomLyricsPlusBase() {
   }
 }
 
+function getCustomBetterLyricsProxy() {
+  const custom = (typeof window !== 'undefined' && window.ODINE_BETTERLYRICS_PROXY)
+    ? String(window.ODINE_BETTERLYRICS_PROXY).replace(/\/+$/, '')
+    : '';
+  if (custom) return custom;
+  try {
+    const saved = typeof localStorage !== 'undefined' ? localStorage.getItem('odine_betterlyrics_proxy') : '';
+    return saved ? saved.replace(/\/+$/, '') : '';
+  } catch {
+    return '';
+  }
+}
+
 async function fetchWithTimeout(url, accept = 'application/json') {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
@@ -84,9 +134,15 @@ async function fetchWithTimeout(url, accept = 'application/json') {
       signal: controller.signal,
       headers: { Accept: accept }
     });
+    if (res.status >= 500) {
+      markHostFailed(url);
+      return null;
+    }
     if (!res.ok) return null;
     return res;
   } catch {
+    // Network error, timeout, or CORS rejection — cool down this host temporarily
+    markHostFailed(url);
     return null;
   } finally {
     clearTimeout(timer);
@@ -239,6 +295,13 @@ function isLocalDevOrigin() {
 }
 
 async function fetchFromBetterLyrics({ title, artist, album, duration }) {
+  const customProxy = getCustomBetterLyricsProxy();
+  // api.betterlyrics.org and lyrics-api.boidu.dev do not send Access-Control-Allow-Origin
+  // for public static origins like GitHub Pages. Only call them through a proxy or local dev server.
+  if (!customProxy && !isLocalDevOrigin()) {
+    return null;
+  }
+
   const attempts = [];
   const p1 = new URLSearchParams({ s: title });
   if (artist) p1.set('a', artist);
@@ -253,15 +316,11 @@ async function fetchFromBetterLyrics({ title, artist, album, duration }) {
     attempts.push(p2.toString());
   }
 
-  const customProxy = (typeof window !== 'undefined' && window.ODINE_BETTERLYRICS_PROXY)
-    ? String(window.ODINE_BETTERLYRICS_PROXY).replace(/\/+$/, '')
-    : '';
-  const urls = customProxy
-    ? [customProxy]
-    : (isLocalDevOrigin() ? ['/api/betterlyrics'] : BETTER_LYRICS_URLS);
+  const urls = customProxy ? [customProxy] : ['/api/betterlyrics'];
 
   for (const qs of attempts) {
     for (const base of urls) {
+      if (isHostCoolingDown(base)) continue;
       const data = await fetchJson(`${base}/getLyrics?${qs}`);
       const ttml = data?.ttml || data?.lyrics || '';
       const converted = convertTtmlToEnhancedLrc(ttml);
@@ -282,6 +341,9 @@ async function fetchFromBetterLyrics({ title, artist, album, duration }) {
 }
 
 async function fetchFromBiniLyrics({ title, artist, album, duration }) {
+  const base = isLocalDevOrigin() ? '/api/binilyrics' : `${BINIMUM_API_URL}/`;
+  if (isHostCoolingDown(base)) return null;
+
   const attempts = [];
   const p1 = new URLSearchParams({ track: title });
   if (artist) p1.set('artist', artist);
@@ -296,14 +358,16 @@ async function fetchFromBiniLyrics({ title, artist, album, duration }) {
     attempts.push(p2.toString());
   }
 
-  const base = isLocalDevOrigin() ? '/api/binilyrics' : `${BINIMUM_API_URL}/`;
   for (const qs of attempts) {
+    if (isHostCoolingDown(base)) break;
     const data = await fetchJson(`${base}?${qs}`);
     if (!data) continue;
 
     let ttml = typeof data?.ttml === 'string' ? data.ttml : '';
     if (!ttml && typeof data?.lyricsUrl === 'string' && data.lyricsUrl.startsWith('http')) {
-      ttml = (await fetchText(data.lyricsUrl)) || '';
+      if (!isHostCoolingDown(data.lyricsUrl)) {
+        ttml = (await fetchText(data.lyricsUrl)) || '';
+      }
     }
     const converted = convertTtmlToEnhancedLrc(ttml);
     if (!converted) continue;
@@ -321,9 +385,8 @@ async function fetchFromBiniLyrics({ title, artist, album, duration }) {
   return null;
 }
 
-async function fetchFromCustomLyricsPlus({ title, artist, album, duration }) {
-  const base = getCustomLyricsPlusBase();
-  if (!base) return null;
+async function queryLyricsPlusBase(base, { title, artist, album, duration }, fallbackProvider = 'LyricsPlus') {
+  if (!base || isHostCoolingDown(base)) return null;
 
   const params = new URLSearchParams({
     title,
@@ -340,7 +403,7 @@ async function fetchFromCustomLyricsPlus({ title, artist, album, duration }) {
     raw: converted.raw,
     format: converted.format,
     source: 'lyricsplus',
-    provider: String(data?.metadata?.source || 'Custom LyricsPlus').trim(),
+    provider: String(data?.metadata?.source || fallbackProvider).trim(),
     title,
     artist,
     album,
@@ -348,9 +411,28 @@ async function fetchFromCustomLyricsPlus({ title, artist, album, duration }) {
   };
 }
 
+async function fetchFromCustomLyricsPlus(opts) {
+  const base = getCustomLyricsPlusBase();
+  if (!base) return null;
+  return queryLyricsPlusBase(base, opts, 'Custom LyricsPlus');
+}
+
+async function fetchFromPublicLyricsPlus(opts) {
+  let syncedFallback = null;
+  for (const base of PUBLIC_LYRICSPLUS_URLS) {
+    if (isHostCoolingDown(base)) continue;
+    const res = await queryLyricsPlusBase(base, opts, 'LyricsPlus');
+    if (!res) continue;
+    if (res.format === 'enhanced') return res;
+    if (!syncedFallback) syncedFallback = res;
+  }
+  return syncedFallback;
+}
+
 /**
  * Fetch best enhanced (word-synced) or line-synced lyrics from free public providers.
- * Tries: custom LyricsPlus server (if configured) -> BetterLyrics TTML -> BiniLyrics TTML.
+ * Tries: custom LyricsPlus server -> BetterLyrics TTML (proxied/dev only) ->
+ * BiniLyrics TTML -> Public LyricsPlus v2 multi-mirror pool.
  */
 export async function fetchBestLyricsFromLyricsPlus({
   title = '',
@@ -368,7 +450,12 @@ export async function fetchBestLyricsFromLyricsPlus({
 
   let syncedFallback = null;
 
-  for (const fetcher of [fetchFromCustomLyricsPlus, fetchFromBetterLyrics, fetchFromBiniLyrics]) {
+  for (const fetcher of [
+    fetchFromCustomLyricsPlus,
+    fetchFromBetterLyrics,
+    fetchFromBiniLyrics,
+    fetchFromPublicLyricsPlus
+  ]) {
     const res = await fetcher(opts);
     if (!res) continue;
     if (res.format === 'enhanced') return res;

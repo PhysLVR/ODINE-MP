@@ -375,6 +375,23 @@ async function fetchLyricsBySource(
       album: track.album,
       duration: track.duration,
     });
+  } else if (
+    source === "auto" &&
+    result &&
+    result.format !== "enhanced" &&
+    !result.instrumental &&
+    !isQuran
+  ) {
+    // If LyricsPlus returned line-synced only, check LRCLIB in case it has a word-synced Lyricsfile
+    const lrcUpgrade = await fetchBestLyricsFromLrclib({
+      title: track.title,
+      artist: track.artist,
+      album: track.album,
+      duration: track.duration,
+    });
+    if (lrcUpgrade?.format === "enhanced") {
+      result = lrcUpgrade;
+    }
   }
   if (!result && (source === "netease" || source === "auto")) {
     result = await fetchBestLyricsFromNetease({
