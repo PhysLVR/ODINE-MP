@@ -173,6 +173,8 @@ export const en = {
     embedLyrics: 'Embed in track',
     findRelated: 'Related tracks (public links)',
     relatedShort: 'Related',
+    kineticShort: 'Kinetic',
+    kineticTitle: 'Fullscreen kinetic lyrics',
     loadingRelated: 'Finding related tracks…',
     relatedEmpty: 'No public related tracks found'
   },

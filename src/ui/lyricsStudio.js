@@ -304,6 +304,39 @@ export function initLyricsStudio(handlers) {
     }).join('\n');
   };
 
+  const INLINE_WORD_TIME_RE = /<(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?>/g;
+  const shiftInlineWordTimestamps = (text, deltaSec) => {
+    if (!text || typeof text !== 'string' || !Number.isFinite(deltaSec) || deltaSec === 0) return text;
+    return text.replace(INLINE_WORD_TIME_RE, (_m, minStr, secStr, fracStr = '') => {
+      const precision = fracStr.length >= 3 ? 3 : 2;
+      const scale = precision === 3 ? 1000 : 100;
+      const fracMs = Number(fracStr.padEnd(3, '0').slice(0, 3)) || 0;
+      const oldSec = (Number(minStr) || 0) * 60 + (Number(secStr) || 0) + fracMs / 1000;
+      const safe = Math.max(0, oldSec + deltaSec);
+      const totalUnits = Math.round(safe * scale);
+      const totalWholeSec = Math.floor(totalUnits / scale);
+      const sub = totalUnits % scale;
+      const mm = String(Math.floor(totalWholeSec / 60)).padStart(2, '0');
+      const ss = String(totalWholeSec % 60).padStart(2, '0');
+      const ff = String(sub).padStart(precision, '0');
+      return `<${mm}:${ss}.${ff}>`;
+    });
+  };
+
+  const shiftLineWithWords = (line, deltaSec) => {
+    if (!line || line.isMeta || !Number.isFinite(deltaSec) || deltaSec === 0) return false;
+    let touched = false;
+    if (line.time !== null && line.time !== undefined) {
+      line.time = Math.max(0, line.time + deltaSec);
+      touched = true;
+    }
+    if (typeof line.text === 'string' && /<\d{1,3}:\d{2}(?:[.:]\d{1,3})?>/.test(line.text)) {
+      line.text = shiftInlineWordTimestamps(line.text, deltaSec);
+      touched = true;
+    }
+    return touched;
+  };
+
   // Click preview line to seek, or click inline tool buttons to nudge/stamp
   preview?.addEventListener('click', (e) => {
     const actBtn = e.target.closest('[data-line-act]');
@@ -314,11 +347,22 @@ export function initLyricsStudio(handlers) {
       const line = studioLines[idx];
       if (!line) return;
       if (act === 'stamp') {
-        line.time = Math.max(0, store.get('currentTime') || 0);
+        const nextTime = Math.max(0, store.get('currentTime') || 0);
+        if (line.time !== null && line.time !== undefined) {
+          const delta = nextTime - line.time;
+          line.time = nextTime;
+          if (delta !== 0 && typeof line.text === 'string' && /<\d{1,3}:\d{2}(?:[.:]\d{1,3})?>/.test(line.text)) {
+            line.text = shiftInlineWordTimestamps(line.text, delta);
+          }
+        } else {
+          line.time = nextTime;
+        }
       } else if (act === 'minus') {
-        line.time = Math.max(0, (line.time ?? 0) - 0.1);
+        if (line.time === null || line.time === undefined) line.time = 0;
+        else shiftLineWithWords(line, -0.1);
       } else if (act === 'plus') {
-        line.time = Math.max(0, (line.time ?? 0) + 0.1);
+        if (line.time === null || line.time === undefined) line.time = 0.1;
+        else shiftLineWithWords(line, 0.1);
       }
       syncTextareaFromLines();
       renderPreview();
@@ -460,16 +504,13 @@ export function initLyricsStudio(handlers) {
     stSpeedBtn.textContent = `${rate}×`;
   });
 
-  // Global timestamp shift buttons
+  // Global timestamp shift buttons (shifts both line [mm:ss.xx] and inline word <mm:ss.xx> tags)
   modal?.querySelectorAll('[data-shift]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const delta = Number(btn.dataset.shift) || 0;
       let changed = 0;
       studioLines.forEach((l) => {
-        if (!l.isMeta && l.time !== null) {
-          l.time = Math.max(0, l.time + delta);
-          changed++;
-        }
+        if (shiftLineWithWords(l, delta)) changed++;
       });
       if (!changed) return;
       syncTextareaFromLines();

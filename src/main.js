@@ -30,6 +30,7 @@ import { renderViews, bindViewEvents } from "./ui/renderer.js";
 import { initPlayerBar } from "./ui/playerBar.js";
 import { initRightPanel } from "./ui/rightPanel.js";
 import { initNowPlaying } from "./ui/nowPlaying.js";
+import { initKineticLyrics } from "./ui/kineticLyrics.js";
 import { initLyricsStudio } from "./ui/lyricsStudio.js";
 import { initAudioLab } from "./ui/audioDrawer.js";
 import { initSettingsModal } from "./ui/settingsModal.js";
@@ -1033,6 +1034,7 @@ async function boot() {
   const settingsModal = initSettingsModal();
   const miniPlayer = initMiniPlayer(handlers);
   const nowPlaying = initNowPlaying();
+  const kineticLyrics = initKineticLyrics(handlers);
   const lyricsStudio = initLyricsStudio(handlers);
   const audioLab = initAudioLab();
   initPlayerBar(handlers);
@@ -1570,6 +1572,10 @@ async function boot() {
       target?.getAttribute?.("role") === "textbox";
 
     if (e.key === "Escape") {
+      if (kineticLyrics.isOpen()) {
+        kineticLyrics.close();
+        return;
+      }
       if (ctxMenu?.classList.contains("open")) {
         closeCtxMenu();
         return;

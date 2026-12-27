@@ -173,6 +173,8 @@ export const fa = {
     embedLyrics: 'ثبت روی آهنگ',
     findRelated: 'آهنگ‌های مرتبط (لینک عمومی)',
     relatedShort: 'مرتبط',
+    kineticShort: 'کینتیک',
+    kineticTitle: 'لیریک تمام‌صفحه کینتیک',
     loadingRelated: 'در حال جست‌وجو…',
     relatedEmpty: 'لینک عمومی مرتبطی پیدا نشد'
   },

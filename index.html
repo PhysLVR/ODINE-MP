@@ -296,6 +296,7 @@
     <link rel="stylesheet" href="./styles/views.css" />
     <link rel="stylesheet" href="./styles/pages.css" />
     <link rel="stylesheet" href="./styles/miniPlayer.css" />
+    <link rel="stylesheet" href="./styles/kineticLyrics.css" />
   </head>
   <body>
     <div id="app-boot-skeleton" aria-hidden="true">
@@ -1762,6 +1763,19 @@
               <use href="#i-lyrics" />
             </svg>
             <span id="np-lyrics-btn-lbl">لیریک</span>
+          </button>
+          <span class="np-dock-sep" aria-hidden="true"></span>
+          <button
+            class="np-dock-btn"
+            id="np-kinetic-btn"
+            type="button"
+            data-i18n-title="panel.kineticTitle"
+            title="Fullscreen kinetic lyrics"
+          >
+            <svg class="icon i-16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M8 3H5a2 2 0 0 0-2 2v3m18 0V5a2 2 0 0 0-2-2h-3m0 18h3a2 2 0 0 0 2-2v-3M3 16v3a2 2 0 0 0 2 2h3"/>
+            </svg>
+            <span data-i18n="panel.kineticShort">کینتیک</span>
           </button>
           <span class="np-dock-sep" aria-hidden="true"></span>
           <button
