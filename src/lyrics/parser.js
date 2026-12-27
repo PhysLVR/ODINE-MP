@@ -71,8 +71,23 @@ export function parseLyrics(rawInput, source = 'unknown') {
     };
   }
 
-  const text = String(rawInput).replace(/\r\n?/g, '\n').trim();
+  const text = String(rawInput).replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n').trim();
   if (!text) return null;
+
+  // Handle JSON-serialized SYLT arrays (e.g. legacy IndexedDB entries or embedded JSON tags)
+  if (text.startsWith('[') && text.endsWith(']')) {
+    try {
+      const maybeJson = JSON.parse(text);
+      if (
+        Array.isArray(maybeJson) &&
+        maybeJson.some((item) => item && typeof item === 'object' && typeof item.text === 'string' && Number.isFinite(Number(item.time)))
+      ) {
+        return parseLyrics(maybeJson, source || 'embedded-sylt');
+      }
+    } catch {
+      /* not valid JSON, fall through to LRC / plain parsing */
+    }
+  }
 
   const rawLines = text.split('\n');
   const timedLines = [];

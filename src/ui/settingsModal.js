@@ -9,7 +9,7 @@ import { inspectLibraryHandles, requestLibraryWritePermission } from '../core/im
 import { WALLPAPERS, applyWallpaper, saveCustomWallpaper, hasCustomWallpaper } from './wallpapers.js';
 import { EQ_FREQUENCIES, EQ_PRESETS } from '../audio/dsp/eqNode.js';
 import { setArtistPhotosBulk } from '../core/artistPhotos.js';
-import { getInstallState, promptInstall, onInstallChange, isIOSDevice } from '../pwa.js';
+import { getInstallState, promptInstall, onInstallChange, isIOSDevice, isAndroidDevice } from '../pwa.js';
 
 /**
  * ODINE — Horizontal Tabbed Settings Modal
@@ -206,7 +206,9 @@ export function initSettingsModal() {
       installStatus.classList.add('is-ok');
       installBtn.disabled = false;
     } else {
-      installStatus.textContent = `${t('settings.installUnavailable')} ${t('settings.installGuide')}`;
+      installStatus.textContent = isAndroidDevice()
+        ? `${t('settings.installUnavailable')} ${t('settings.installGuide')}`
+        : t('settings.installUnavailable');
       installStatus.classList.add('is-warn');
       installBtn.disabled = false;
     }

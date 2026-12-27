@@ -2,7 +2,7 @@ import { db } from "../storage/db.js";
 import { store } from "./store.js";
 import { parseAudioFileTags } from "../audio/tags.js";
 import { embedLyricsInMp3, writeId3TagsAndLyrics } from "../audio/tagWriter.js";
-import { parseLyrics } from "../lyrics/parser.js";
+import { parseLyrics, serializeToLrc } from "../lyrics/parser.js";
 import {
   generateId,
   hashToPlaceholder,
@@ -559,9 +559,16 @@ async function processSingleAudio(entry, lrcByBase, sourceId = null) {
     lyricSource = "sidecar-lrc";
     parsedLyrics = parseLyrics(rawLyrics, lyricSource);
   } else if (tags.sylt && tags.sylt.length) {
-    lyricSource = "embedded-sylt";
-    parsedLyrics = parseLyrics(tags.sylt, lyricSource);
-    rawLyrics = JSON.stringify(tags.sylt);
+    const usltParsed = tags.uslt ? parseLyrics(tags.uslt, "embedded-uslt") : null;
+    if (usltParsed?.format === "enhanced") {
+      rawLyrics = tags.uslt;
+      lyricSource = tags.format === "FLAC" ? "embedded-flac" : "embedded-uslt";
+      parsedLyrics = usltParsed;
+    } else {
+      lyricSource = "embedded-sylt";
+      parsedLyrics = parseLyrics(tags.sylt, lyricSource);
+      rawLyrics = parsedLyrics ? serializeToLrc(parsedLyrics.lines) : null;
+    }
   } else if (tags.syncedLyrics) {
     rawLyrics = tags.syncedLyrics;
     lyricSource = "embedded-flac";

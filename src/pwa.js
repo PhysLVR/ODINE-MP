@@ -1,12 +1,35 @@
 /**
  * ODINE — PWA install helper (Android WebAPK / desktop install prompt).
  * Chrome fires `beforeinstallprompt` when the app meets installability
- * criteria. We keep it and trigger it from the in-app Install button.
+ * criteria. We keep it and trigger it from the in-app Install button,
+ * and detect already-installed state across standalone, localStorage,
+ * and `navigator.getInstalledRelatedApps()`.
  */
 
+const INSTALL_FLAG_KEY = 'odine_pwa_installed';
+
 let deferredPrompt = null;
-let installed = false;
+let installed = readPersistedInstalled();
 const listeners = new Set();
+
+function readPersistedInstalled() {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(INSTALL_FLAG_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function setPersistedInstalled(val) {
+  installed = Boolean(val);
+  try {
+    if (typeof localStorage === 'undefined') return;
+    if (installed) localStorage.setItem(INSTALL_FLAG_KEY, '1');
+    else localStorage.removeItem(INSTALL_FLAG_KEY);
+  } catch {
+    /* ignore */
+  }
+}
 
 export function isNativeCapacitor() {
   return Boolean(
@@ -18,16 +41,23 @@ export function isNativeCapacitor() {
 }
 
 export function isStandaloneMode() {
+  if (isNativeCapacitor()) return true;
+  if (window.navigator.standalone === true) return true;
+  if (!window.matchMedia) return false;
   return (
-    isNativeCapacitor() ||
-    (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
-    window.navigator.standalone === true
+    window.matchMedia('(display-mode: standalone)').matches ||
+    window.matchMedia('(display-mode: minimal-ui)').matches ||
+    window.matchMedia('(display-mode: window-controls-overlay)').matches
   );
 }
 
 export function isIOSDevice() {
   const ua = navigator.userAgent || '';
   return /iPad|iPhone|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+}
+
+export function isAndroidDevice() {
+  return /Android/i.test(navigator.userAgent || '');
 }
 
 export function canPromptInstall() {
@@ -68,6 +98,7 @@ export async function promptInstall() {
     evt.prompt();
     const choice = await evt.userChoice;
     if (choice && choice.outcome === 'accepted') {
+      setPersistedInstalled(true);
       emit();
       return { ok: true, outcome: 'accepted' };
     }
@@ -79,21 +110,56 @@ export async function promptInstall() {
   }
 }
 
+async function checkRelatedInstalledApps() {
+  if (typeof navigator === 'undefined' || typeof navigator.getInstalledRelatedApps !== 'function') return;
+  try {
+    const apps = await navigator.getInstalledRelatedApps();
+    if (Array.isArray(apps) && apps.length > 0) {
+      if (!installed) {
+        setPersistedInstalled(true);
+        emit();
+      }
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
 export function initPwaInstall() {
   if (isNativeCapacitor()) return;
-  if (window.__odineInstallPrompt) deferredPrompt = window.__odineInstallPrompt;
+
+  if (isStandaloneMode()) {
+    setPersistedInstalled(true);
+  }
+
+  if (window.__odineInstallPrompt) {
+    deferredPrompt = window.__odineInstallPrompt;
+    // Browser offered install prompt => app is not currently installed
+    if (!isStandaloneMode()) setPersistedInstalled(false);
+  }
+
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
     deferredPrompt = e;
     window.__odineInstallPrompt = e;
+    if (!isStandaloneMode()) setPersistedInstalled(false);
     emit();
   });
+
   window.addEventListener('appinstalled', () => {
     deferredPrompt = null;
     window.__odineInstallPrompt = null;
-    installed = true;
+    setPersistedInstalled(true);
     emit();
   });
+
   const mq = window.matchMedia && window.matchMedia('(display-mode: standalone)');
-  if (mq && mq.addEventListener) mq.addEventListener('change', emit);
+  if (mq && mq.addEventListener) {
+    mq.addEventListener('change', () => {
+      if (isStandaloneMode()) setPersistedInstalled(true);
+      emit();
+    });
+  }
+
+  checkRelatedInstalledApps();
 }
