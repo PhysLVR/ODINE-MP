@@ -1,6 +1,6 @@
 {
   "id": "/ODINE-MP/",
-  "name": "ODINE — Music Player",
+  "name": "ODINE",
   "short_name": "ODINE",
   "description": "Minimal, high-precision local-first music player with synced lyrics and modular Web Audio DSP.",
   "lang": "fa",
