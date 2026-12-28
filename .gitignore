@@ -9,3 +9,6 @@ android/.gradle/
 android/app/build/
 android/build/
 android/local.properties
+/android
+/dist-apk
+scripts/build-apk.ps1
