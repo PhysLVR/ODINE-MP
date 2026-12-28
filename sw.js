@@ -1,5 +1,5 @@
 const SHELL_PREFIX = "odine-shell-";
-const CACHE_NAME = `${SHELL_PREFIX}v28`;
+const CACHE_NAME = `${SHELL_PREFIX}v30`;
 const HOSTNAME = self.location.hostname;
 const IS_LOCAL_DEV =
   HOSTNAME === "127.0.0.1" ||
@@ -32,6 +32,7 @@ const APP_SHELL = [
   "./styles/pages.css",
   "./styles/miniPlayer.css",
   "./styles/kineticLyrics.css",
+  "./styles/firstRun.css",
   "./src/main.js",
   "./src/pwa.js",
   "./src/core/eventBus.js",
@@ -58,7 +59,6 @@ const APP_SHELL = [
   "./src/audio/engine.js",
   "./src/audio/tags.js",
   "./src/audio/tagWriter.js",
-  "./src/audio/demoSynth.js",
   "./src/audio/dsp/eqNode.js",
   "./src/audio/dsp/normalizer.js",
   "./src/audio/dsp/analyser.js",
@@ -81,6 +81,7 @@ const APP_SHELL = [
   "./src/ui/audioDrawer.js",
   "./src/ui/settingsModal.js",
   "./src/ui/batchLyricsModal.js",
+  "./src/ui/firstRun.js",
 ];
 
 self.addEventListener("install", (event) => {

@@ -26,7 +26,6 @@ function getSourceLabel(source) {
     case 'quran-plain': return t('panel.srcQuranPlain');
     case 'netease': return 'NetEase';
     case 'custom': return t('panel.srcCustom');
-    case 'demo': return t('panel.srcDemo');
     default: return t('panel.srcNone');
   }
 }

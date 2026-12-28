@@ -11,11 +11,15 @@ import {
   streamImportEntries,
   resolveTrackBlob,
   embedLyricsIntoTrackFile,
+  inspectFolderSources,
+  requestFolderPermission,
+  syncFolderSource,
+  syncAllFolderSources,
+  removeFolderSource,
 } from "./core/importer.js";
 import { t } from "./i18n/index.js";
 import { db } from "./storage/db.js";
 import { audioEngine } from "./audio/engine.js";
-import { createDemoTrackBlob, DEMO_LRC } from "./audio/demoSynth.js";
 import { parseLyrics, serializeToLrc } from "./lyrics/parser.js";
 import { LyricsController } from "./lyrics/controller.js";
 import { fetchBestLyricsFromLrclib } from "./lyrics/lrclib.js";
@@ -52,6 +56,7 @@ import { initBatchLyricsModal } from "./ui/batchLyricsModal.js";
 import { router } from "./core/router.js";
 import { multiSelect } from "./ui/multiSelect.js";
 import { initPwaInstall, isNativeCapacitor } from "./pwa.js";
+import { openFirstRun, maybeShowFirstRun } from "./ui/firstRun.js";
 
 /**
  * ODINE — Application Bootstrap & Orchestrator
@@ -198,7 +203,186 @@ async function runStreamingImport(entries, { dirHandle = null } = {}) {
         1100,
       );
     }
+    if (dirHandle) {
+      bus.emit("folders:changed");
+      refreshFolderPermBanner();
+    }
   }
+}
+
+let folderBannerDismissed = false;
+
+function appendSyncedTracks(batchTracks) {
+  if (!batchTracks?.length) return;
+  const existing = store.get("tracks") || [];
+  const seen = new Set(existing.map((tr) => tr.id));
+  const additions = batchTracks.filter((tr) => tr && !seen.has(tr.id));
+  if (!additions.length) return;
+  store.set("tracks", [...existing, ...additions]);
+  const q = store.get("queue") || [];
+  const qSet = new Set(q);
+  const nextQ = [...q];
+  let qChanged = false;
+  for (const tr of additions) {
+    if (!qSet.has(tr.id)) {
+      qSet.add(tr.id);
+      nextQ.push(tr.id);
+      qChanged = true;
+    }
+  }
+  if (qChanged) store.set("queue", nextQ);
+}
+
+async function refreshFolderPermBanner() {
+  const banner = document.getElementById("folder-perm-banner");
+  const titleEl = document.getElementById("folder-perm-banner-title");
+  if (!banner || folderBannerDismissed) {
+    banner?.classList.remove("open");
+    return;
+  }
+  const sources = await inspectFolderSources(store.get("tracks")).catch(() => []);
+  const pending = sources.filter((s) => s.permission === "prompt");
+  if (!pending.length) {
+    banner.classList.remove("open");
+    return;
+  }
+  if (titleEl) {
+    titleEl.textContent =
+      pending.length === 1
+        ? t("folders.bannerTitleOne", { name: pending[0].name })
+        : t("folders.bannerTitle", { count: pending.length });
+  }
+  banner.classList.add("open");
+}
+
+async function grantFolderWithUI(sourceId) {
+  const sources = await inspectFolderSources(store.get("tracks")).catch(() => []);
+  const target = sources.find((s) => s.id === sourceId);
+  const perm = await requestFolderPermission(sourceId, "read");
+  if (perm === "granted") {
+    showToast(t("folders.grantedToast", { name: target?.name || "" }));
+    // If current track wasn't loaded yet because of permission, reload its blob silently
+    const curId = store.get("currentTrackId");
+    if (curId && !memoryBlobs.has(curId)) {
+      resolveTrackBlob(curId, memoryBlobs)
+        .then((blob) => {
+          if (blob && store.get("currentTrackId") === curId) {
+            audioEngine.loadBlob(blob);
+          }
+        })
+        .catch(() => {});
+    }
+  }
+  bus.emit("folders:changed");
+  await refreshFolderPermBanner();
+  return perm;
+}
+
+async function grantAllPendingFolders() {
+  const sources = await inspectFolderSources(store.get("tracks")).catch(() => []);
+  const pending = sources.filter((s) => s.permission === "prompt");
+  for (const s of pending) {
+    await requestFolderPermission(s.id, "read");
+  }
+  const curId = store.get("currentTrackId");
+  if (curId && !memoryBlobs.has(curId)) {
+    resolveTrackBlob(curId, memoryBlobs)
+      .then((blob) => {
+        if (blob && store.get("currentTrackId") === curId) {
+          audioEngine.loadBlob(blob);
+        }
+      })
+      .catch(() => {});
+  }
+  bus.emit("folders:changed");
+  await refreshFolderPermBanner();
+}
+
+async function syncFolderWithUI(sourceId, { requestPermission = true } = {}) {
+  const sources = await inspectFolderSources(store.get("tracks")).catch(() => []);
+  const target = sources.find((s) => s.id === sourceId);
+  const name = target?.name || "Folder";
+  setImportProgressUI({
+    open: true,
+    done: 0,
+    total: 0,
+    text: t("folders.syncing", { name }),
+  });
+  try {
+    const res = await syncFolderSource(sourceId, {
+      existingTracks: store.get("tracks") || [],
+      autoSaveBlobs: store.get("settings").autoSaveBlobs,
+      memoryBlobs,
+      requestPermission,
+      onProgress: ({ processed, total }) => {
+        setImportProgressUI({ open: true, done: processed, total });
+      },
+      onBatch: (batchTracks) => appendSyncedTracks(batchTracks),
+    });
+    if (res.status === "needs-permission") {
+      showToast(t("folders.syncNeedsPerm", { name: res.name || name }));
+    } else if (res.imported > 0) {
+      showToast(t("folders.syncDoneNew", { count: res.imported }));
+    } else if (res.status === "ok") {
+      showToast(t("folders.syncDoneUpToDate"));
+    }
+    bus.emit("folders:changed");
+    await refreshFolderPermBanner();
+    return res;
+  } finally {
+    importHideTimer = setTimeout(
+      () => setImportProgressUI({ open: false }),
+      900,
+    );
+  }
+}
+
+async function syncAllFoldersWithUI({
+  onlyAutoSync = false,
+  requestPermission = false,
+} = {}) {
+  const res = await syncAllFolderSources({
+    onlyAutoSync,
+    requestPermission,
+    existingTracks: store.get("tracks") || [],
+    autoSaveBlobs: store.get("settings").autoSaveBlobs,
+    memoryBlobs,
+    onProgress: ({ processed, total }) => {
+      if (requestPermission) {
+        setImportProgressUI({ open: true, done: processed, total });
+      }
+    },
+    onBatch: (batchTracks) => appendSyncedTracks(batchTracks),
+  });
+  if (requestPermission) {
+    if (res.totalImported > 0) {
+      showToast(t("folders.syncDoneNew", { count: res.totalImported }));
+    } else {
+      showToast(t("folders.syncDoneUpToDate"));
+    }
+    importHideTimer = setTimeout(
+      () => setImportProgressUI({ open: false }),
+      900,
+    );
+  } else if (res.totalImported > 0) {
+    showToast(t("folders.syncDoneNew", { count: res.totalImported }));
+  }
+  bus.emit("folders:changed");
+  await refreshFolderPermBanner();
+  return res;
+}
+
+async function removeFolderWithUI(sourceId, name) {
+  const ok = await showConfirmModal({
+    title: t("folders.remove"),
+    message: t("folders.removeConfirm", { name }),
+    confirmText: t("folders.remove"),
+    danger: true,
+  });
+  if (!ok) return;
+  await removeFolderSource(sourceId, { deleteTracks: false });
+  bus.emit("folders:changed");
+  await refreshFolderPermBanner();
 }
 
 async function importFiles(fileList) {
@@ -318,7 +502,7 @@ async function fetchLyricsBySource(
 ) {
   if (!trackId) return false;
   const track = store.get("tracks").find((tr) => tr.id === trackId);
-  if (!track || track.isDemo) return false;
+  if (!track) return false;
 
   if (!navigator.onLine) {
     if (!silent) showToast(t("toasts.lrclibOffline"));
@@ -648,10 +832,6 @@ async function commitTrackLoad(track, trackId, autoplay, reqId) {
   let blob = await resolveTrackBlob(trackId, memoryBlobs);
   if (reqId !== playRequestId) return;
 
-  if (!blob && track.isDemo) {
-    blob = createDemoTrackBlob();
-    memoryBlobs.set(trackId, blob);
-  }
   if (!blob || reqId !== playRequestId) return;
 
   const s = store.get("settings");
@@ -730,7 +910,7 @@ async function togglePlay() {
   if (!curId) {
     const first = store.get("queue")[0] || store.get("tracks")[0]?.id;
     if (first) await playTrack(first, true);
-    else await loadAndPlayDemo();
+    else openNativeOrFallbackFolder(document.getElementById("file-input-folder"));
     return;
   }
   if (store.get("isPlaying")) {
@@ -740,10 +920,6 @@ async function togglePlay() {
     if (!audioEngine.audio.src || audioEngine.audio.readyState === 0) {
       const tr = store.get("tracks").find((x) => x.id === curId);
       let blob = await resolveTrackBlob(curId, memoryBlobs).catch(() => null);
-      if (!blob && tr?.isDemo) {
-        blob = createDemoTrackBlob();
-        memoryBlobs.set(curId, blob);
-      }
       if (blob) {
         const savedTime = store.get("currentTime") || 0;
         audioEngine.loadBlob(blob);
@@ -938,39 +1114,6 @@ function applyRoute(route) {
   setView(name);
 }
 
-async function loadAndPlayDemo() {
-  const demoId = "odine_demo_01";
-  const exists = store.get("tracks").find((tr) => tr.id === demoId);
-  if (!exists) {
-    const blob = createDemoTrackBlob();
-    const track = {
-      id: demoId,
-      title: "پژواک نیمه‌شب (ODINE Demo)",
-      artist: "ODINE Acoustic Engine",
-      album: "First Resonance",
-      year: "2026",
-      duration: 32,
-      format: "WAV",
-      sampleRate: 22050,
-      ph: 2,
-      isDemo: true,
-      lyricFormat: "synced",
-      addedAt: Date.now(),
-    };
-    memoryBlobs.set(demoId, blob);
-    await db.saveTrack(track);
-    await db.saveBlob(demoId, blob);
-    await db.saveLyrics(demoId, DEMO_LRC, "demo", "synced");
-    store.set("tracks", [track, ...store.get("tracks")]);
-    store.set("queue", [
-      demoId,
-      ...store.get("queue").filter((x) => x !== demoId),
-    ]);
-    showToast(t("toasts.demoLoaded"));
-  }
-  await playTrack(demoId, true);
-}
-
 async function boot() {
   // 1. Load persisted settings & apply audio DSP defaults
   const s = store.loadSettings();
@@ -1020,7 +1163,6 @@ async function boot() {
     cycleRepeat,
     toggleFavorite,
     setView,
-    loadAndPlayDemo,
     openFilePicker: () => fileInput?.click(),
     openFolderPicker: () => openNativeOrFallbackFolder(folderInput),
     openLrcPicker: () => lrcInput?.click(),
@@ -1030,8 +1172,36 @@ async function boot() {
     embedCurrentLyrics,
   };
 
+  const firstRunHandlers = {
+    onPickFolder: () => openNativeOrFallbackFolder(folderInput),
+    onPickFiles: () => fileInput?.click(),
+    onFinish: () => {
+      refreshFolderPermBanner();
+    },
+  };
+
   // 5. Initialize UI Modules
-  const settingsModal = initSettingsModal();
+  const settingsModal = initSettingsModal({
+    onAddFolder: () => openNativeOrFallbackFolder(folderInput),
+    onSyncFolder: (id) => syncFolderWithUI(id, { requestPermission: true }),
+    onSyncAllFolders: (opts) => syncAllFoldersWithUI(opts),
+    onGrantFolder: (id) => grantFolderWithUI(id),
+    onRemoveFolder: (id, name) => removeFolderWithUI(id, name),
+    onReplayFirstRun: () => openFirstRun({ mode: "replay", handlers: firstRunHandlers }),
+  });
+
+  document
+    .getElementById("btn-folder-banner-grant")
+    ?.addEventListener("click", () => {
+      grantAllPendingFolders();
+    });
+  document
+    .getElementById("btn-folder-banner-dismiss")
+    ?.addEventListener("click", () => {
+      folderBannerDismissed = true;
+      document.getElementById("folder-perm-banner")?.classList.remove("open");
+    });
+  bus.on("i18n:changed", () => refreshFolderPermBanner());
   const miniPlayer = initMiniPlayer(handlers);
   const nowPlaying = initNowPlaying();
   const kineticLyrics = initKineticLyrics(handlers);
@@ -1882,10 +2052,6 @@ async function boot() {
     loadLyricsForTrack(restoreTrackId, reqId);
     resolveTrackBlob(restoreTrackId, memoryBlobs)
       .then((blob) => {
-        if (!blob && tr?.isDemo) {
-          blob = createDemoTrackBlob();
-          memoryBlobs.set(restoreTrackId, blob);
-        }
         if (!blob || reqId !== playRequestId) return;
         audioEngine.loadBlob(blob);
         if (savedTime > 0 && tr?.duration && savedTime < tr.duration - 1) {
@@ -1911,6 +2077,18 @@ async function boot() {
     const skel = document.getElementById("app-boot-skeleton");
     if (skel) setTimeout(() => skel.remove(), 340);
   });
+
+  // First-run setup dialog, one-tap folder unlock banner & silent startup auto-sync
+  setTimeout(async () => {
+    await maybeShowFirstRun(firstRunHandlers).catch(() => false);
+    await refreshFolderPermBanner().catch(() => {});
+    if (store.get("settings").autoSyncFolders !== false) {
+      syncAllFoldersWithUI({
+        onlyAutoSync: true,
+        requestPermission: false,
+      }).catch(() => {});
+    }
+  }, 420);
 
   // Restore persisted audio control state (volume, muted, shuffle, repeat)
   if (Number.isFinite(playbackState?.volume)) {

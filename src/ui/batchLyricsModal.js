@@ -57,7 +57,7 @@ const setSwitchState = (el, on) => {
 };
 
 const getBatchEligible = (mode) => {
-  const all = store.get('tracks').filter((tr) => !tr.isDemo);
+  const all = store.get('tracks');
   const skipInst = isSwitchOn(batchSkipInstEl, true);
   if (mode === 'embed') {
     return all.filter((tr) =>

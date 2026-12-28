@@ -227,35 +227,293 @@ export async function pickNativeFolder() {
 }
 
 /* ── Persisted folder SOURCES (one grant covers the whole tree) ── */
-async function getFolderSources() {
+const deniedSourceIdsThisSession = new Set();
+
+export async function getFolderSources() {
   const list = await db.getMeta("folderSources", []).catch(() => []);
   return Array.isArray(list) ? list : [];
 }
-async function registerFolderSource(dirHandle) {
-  if (!dirHandle) return null;
-  const list = await getFolderSources();
-  for (const s of list) {
+
+async function saveFolderSources(list) {
+  await db.setMeta("folderSources", list).catch(() => {});
+}
+
+async function findMatchingSourceIndex(list, dirHandle) {
+  for (let i = 0; i < list.length; i++) {
+    const s = list[i];
     if (!s?.handle) continue;
     try {
       if (typeof s.handle.isSameEntry === "function") {
-        if (await s.handle.isSameEntry(dirHandle)) return s.id;
+        if (await s.handle.isSameEntry(dirHandle)) return i;
         continue;
       }
     } catch {
       /* fall through to name match */
     }
-    if ((s.handle.name || s.name) === (dirHandle.name || "")) return s.id;
+    if ((s.handle.name || s.name) === (dirHandle.name || "")) return i;
+  }
+  return -1;
+}
+
+/**
+ * Links existing tracks without sourceId whose relPath or folder starts with
+ * the folder source's root name so legacy imports inherit folder-level access.
+ */
+async function relinkLegacyTracksToSource(source, existingTracks = null) {
+  if (!source?.id || !source?.name) return 0;
+  const tracks = existingTracks || (await db.getAllTracks().catch(() => []));
+  const rootName = source.name;
+  const prefix = `${rootName}/`;
+  const updated = [];
+  for (const tr of tracks) {
+    if (!tr || tr.sourceId) continue;
+    const rel = String(tr.relPath || "");
+    const folder = String(tr.folder || "");
+    if (rel.startsWith(prefix) || folder === rootName || folder.startsWith(prefix)) {
+      tr.sourceId = source.id;
+      tr.sourceName = rootName;
+      updated.push(tr);
+    }
+  }
+  if (updated.length) {
+    await db.saveTracksBatch(updated).catch(() => {});
+  }
+  return updated.length;
+}
+
+export async function registerFolderSource(dirHandle) {
+  if (!dirHandle) return null;
+  const list = await getFolderSources();
+  const idx = await findMatchingSourceIndex(list, dirHandle);
+  const now = Date.now();
+  if (idx >= 0) {
+    const existing = list[idx];
+    existing.handle = dirHandle;
+    existing.name = dirHandle.name || existing.name || "Folder";
+    existing.lastSyncedAt = now;
+    if (typeof existing.autoSync !== "boolean") existing.autoSync = true;
+    await saveFolderSources(list);
+    deniedSourceIdsThisSession.delete(existing.id);
+    await relinkLegacyTracksToSource(existing);
+    return existing.id;
   }
   const id = generateId("src");
-  list.push({
+  const entry = {
     id,
     handle: dirHandle,
     name: dirHandle.name || "Folder",
-    addedAt: Date.now(),
-  });
-  await db.setMeta("folderSources", list).catch(() => {});
+    addedAt: now,
+    lastSyncedAt: now,
+    trackCount: 0,
+    autoSync: true,
+  };
+  list.push(entry);
+  await saveFolderSources(list);
+  deniedSourceIdsThisSession.delete(id);
+  await relinkLegacyTracksToSource(entry);
   return id;
 }
+
+export async function inspectFolderSources(tracksSnapshot = null) {
+  const list = await getFolderSources();
+  const tracks = tracksSnapshot || (await db.getAllTracks().catch(() => []));
+  const counts = new Map();
+  for (const tr of tracks) {
+    if (tr?.sourceId) {
+      counts.set(tr.sourceId, (counts.get(tr.sourceId) || 0) + 1);
+    }
+  }
+  const out = [];
+  for (const s of list) {
+    if (!s?.id) continue;
+    let permission = "unsupported";
+    if (s.handle && typeof s.handle.queryPermission === "function") {
+      try {
+        permission = await s.handle.queryPermission({ mode: "read" });
+      } catch {
+        permission = "prompt";
+      }
+    } else if (s.handle) {
+      permission = "granted";
+    }
+    const trackCount = counts.get(s.id) || 0;
+    out.push({
+      id: s.id,
+      name: s.handle?.name || s.name || "Folder",
+      addedAt: s.addedAt || 0,
+      lastSyncedAt: s.lastSyncedAt || s.addedAt || 0,
+      autoSync: s.autoSync !== false,
+      trackCount,
+      permission,
+      hasHandle: Boolean(s.handle),
+    });
+  }
+  return out;
+}
+
+export async function requestFolderPermission(sourceId, mode = "read") {
+  const list = await getFolderSources();
+  const source = list.find((s) => s?.id === sourceId);
+  if (!source?.handle) return "unsupported";
+  const safeMode = isAndroid() ? "read" : mode;
+  try {
+    let perm = await source.handle.queryPermission?.({ mode: safeMode });
+    if (perm !== "granted" && typeof source.handle.requestPermission === "function") {
+      perm = await source.handle.requestPermission({ mode: safeMode });
+    }
+    if (perm === "granted") {
+      deniedSourceIdsThisSession.delete(sourceId);
+    } else {
+      deniedSourceIdsThisSession.add(sourceId);
+    }
+    return perm || "denied";
+  } catch {
+    return "prompt";
+  }
+}
+
+export async function toggleFolderAutoSync(sourceId, enabled) {
+  const list = await getFolderSources();
+  const source = list.find((s) => s?.id === sourceId);
+  if (!source) return false;
+  source.autoSync = Boolean(enabled);
+  await saveFolderSources(list);
+  return source.autoSync;
+}
+
+export async function removeFolderSource(sourceId, { deleteTracks = false } = {}) {
+  const list = await getFolderSources();
+  const next = list.filter((s) => s?.id !== sourceId);
+  await saveFolderSources(next);
+  deniedSourceIdsThisSession.delete(sourceId);
+  const removedTrackIds = [];
+  if (deleteTracks) {
+    const tracks = await db.getAllTracks().catch(() => []);
+    for (const tr of tracks) {
+      if (tr?.sourceId === sourceId) {
+        removedTrackIds.push(tr.id);
+        await db.deleteTrack(tr.id).catch(() => {});
+      }
+    }
+  }
+  return { removed: list.length - next.length, removedTrackIds };
+}
+
+export async function markFolderSourceSynced(sourceId, trackCount = null) {
+  const list = await getFolderSources();
+  const source = list.find((s) => s?.id === sourceId);
+  if (!source) return;
+  source.lastSyncedAt = Date.now();
+  if (typeof trackCount === "number") source.trackCount = trackCount;
+  await saveFolderSources(list);
+}
+
+/**
+ * Re-scans a persisted folder source to pick up new audio/LRC files without
+ * forcing the user to re-pick or re-import existing tracks.
+ */
+export async function syncFolderSource(
+  sourceId,
+  {
+    existingTracks = [],
+    autoSaveBlobs = false,
+    memoryBlobs = null,
+    requestPermission = false,
+    signal = null,
+    onFound = null,
+    onProgress = () => {},
+    onBatch = () => {},
+  } = {},
+) {
+  const list = await getFolderSources();
+  const source = list.find((s) => s?.id === sourceId);
+  if (!source?.handle) {
+    return { sourceId, name: source?.name || "", status: "missing", imported: 0, skipped: 0 };
+  }
+  const folderName = source.handle.name || source.name || "Folder";
+  let perm = "granted";
+  if (typeof source.handle.queryPermission === "function") {
+    try {
+      perm = await source.handle.queryPermission({ mode: "read" });
+    } catch {
+      perm = "prompt";
+    }
+  }
+  if (perm !== "granted") {
+    if (!requestPermission) {
+      return { sourceId, name: folderName, status: "needs-permission", imported: 0, skipped: 0 };
+    }
+    perm = await requestFolderPermission(sourceId, "read");
+    if (perm !== "granted") {
+      return { sourceId, name: folderName, status: "needs-permission", imported: 0, skipped: 0 };
+    }
+  }
+
+  await relinkLegacyTracksToSource(source, existingTracks);
+
+  const entries = await collectFolderEntries(source.handle, { signal, onFound });
+  if (!entries.length) {
+    await markFolderSourceSynced(sourceId);
+    return { sourceId, name: folderName, status: "ok", imported: 0, skipped: 0 };
+  }
+  const res = await streamImportEntries(entries, {
+    existingTracks,
+    autoSaveBlobs,
+    memoryBlobs,
+    dirHandle: source.handle,
+    signal,
+    onProgress,
+    onBatch,
+  });
+  await markFolderSourceSynced(sourceId);
+  return {
+    sourceId,
+    name: folderName,
+    status: res.cancelled ? "cancelled" : "ok",
+    imported: res.imported || 0,
+    skipped: res.skipped || 0,
+  };
+}
+
+export async function syncAllFolderSources({
+  onlyAutoSync = false,
+  requestPermission = false,
+  existingTracks = [],
+  autoSaveBlobs = false,
+  memoryBlobs = null,
+  signal = null,
+  onProgress = () => {},
+  onBatch = () => {},
+} = {}) {
+  const list = await getFolderSources();
+  const targets = onlyAutoSync ? list.filter((s) => s?.autoSync !== false) : list;
+  const results = [];
+  let totalImported = 0;
+  let totalSkipped = 0;
+  let needsPermission = 0;
+  const workingTracks = [...existingTracks];
+  for (const s of targets) {
+    if (signal?.aborted) break;
+    const res = await syncFolderSource(s.id, {
+      existingTracks: workingTracks,
+      autoSaveBlobs,
+      memoryBlobs,
+      requestPermission,
+      signal,
+      onProgress,
+      onBatch: (batchTracks, meta) => {
+        workingTracks.push(...batchTracks);
+        onBatch(batchTracks, meta);
+      },
+    }).catch(() => ({ sourceId: s.id, name: s.name || "Folder", status: "error", imported: 0, skipped: 0 }));
+    results.push(res);
+    totalImported += res.imported || 0;
+    totalSkipped += res.skipped || 0;
+    if (res.status === "needs-permission") needsPermission++;
+  }
+  return { results, totalImported, totalSkipped, needsPermission };
+}
+
 async function resolveFileFromSource(source, track) {
   let segs = String(track.relPath || "")
     .split("/")
@@ -926,30 +1184,62 @@ export async function resolveTrackBlob(trackId, memoryBlobs) {
   }
 
   // 2. Folder SOURCE — one read grant covers the entire imported tree
+  //    Also matches legacy tracks without sourceId by root folder name.
+  const sources = await getFolderSources();
+  let source = null;
   if (track?.sourceId) {
-    const sources = await getFolderSources();
-    const source = sources.find((s) => s?.id === track.sourceId && s.handle);
-    if (source) {
-      try {
-        let perm = await source.handle.queryPermission?.({ mode: "read" });
-        if (perm !== "granted") {
-          perm = await source.handle.requestPermission?.({ mode: "read" });
-        }
-        if (perm === "granted") {
-          const file = await resolveFileFromSource(source, track);
-          if (file) {
-            rememberHandleBlob(trackId, file);
-            memoryBlobs?.set(trackId, file);
-            return file;
-          }
-        }
-      } catch {
-        /* no gesture / denied / moved file — fall through */
-      }
-    }
+    source = sources.find((s) => s?.id === track.sourceId && s.handle) || null;
+  }
+  if (!source && track) {
+    const rel = String(track.relPath || "");
+    const folder = String(track.folder || "");
+    source =
+      sources.find((s) => {
+        if (!s?.handle) return false;
+        const name = s.handle.name || s.name || "";
+        return (
+          name &&
+          (rel.startsWith(`${name}/`) ||
+            folder === name ||
+            folder.startsWith(`${name}/`))
+        );
+      }) || null;
   }
 
-  // 3. Legacy handle without a folder source (pre-update imports)
+  if (source) {
+    try {
+      let perm = await source.handle.queryPermission?.({ mode: "read" });
+      if (perm !== "granted" && !deniedSourceIdsThisSession.has(source.id)) {
+        perm = await source.handle.requestPermission?.({ mode: "read" });
+        if (perm !== "granted") {
+          deniedSourceIdsThisSession.add(source.id);
+        } else {
+          deniedSourceIdsThisSession.delete(source.id);
+        }
+      }
+      if (perm === "granted") {
+        const file = await resolveFileFromSource(source, track);
+        if (file) {
+          rememberHandleBlob(trackId, file);
+          memoryBlobs?.set(trackId, file);
+          return file;
+        }
+      }
+    } catch {
+      /* no gesture / denied / moved file — do NOT fall back to per-file prompt */
+    }
+    // Check offline cached blob in IDB, never spam per-file permission prompts
+    return db.getBlob(trackId);
+  }
+
+  // 3. Cached offline blob before any legacy per-file prompt
+  const cachedBlob = await db.getBlob(trackId).catch(() => null);
+  if (cachedBlob) {
+    memoryBlobs?.set(trackId, cachedBlob);
+    return cachedBlob;
+  }
+
+  // 4. Legacy standalone file without a folder source
   if (handle) {
     try {
       const req = await handle.requestPermission?.({ mode: "read" });
@@ -964,7 +1254,7 @@ export async function resolveTrackBlob(trackId, memoryBlobs) {
     }
   }
 
-  return db.getBlob(trackId);
+  return null;
 }
 
 async function writeTaggedBlobToHandleOrDownload(

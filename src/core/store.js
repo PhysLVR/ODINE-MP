@@ -65,6 +65,7 @@ const initialState = {
     fetchArtistPhotos: false,
     lowDataMode: true,
     autoSaveBlobs: false,
+    autoSyncFolders: true,
     lyricTranslateLang: 'fa',
     // Listening stats engine options
     playCountMode: 'standard',  // standard (50%|4min) | lenient (30s) | strict (90%)

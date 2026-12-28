@@ -5,7 +5,12 @@ import { getEmptyCoverMarkup } from './icons.js';
 import { audioEngine } from '../audio/engine.js';
 import { db } from '../storage/db.js';
 import { showToast } from './toast.js';
-import { inspectLibraryHandles, requestLibraryWritePermission } from '../core/importer.js';
+import {
+  inspectLibraryHandles,
+  requestLibraryWritePermission,
+  inspectFolderSources,
+  toggleFolderAutoSync,
+} from '../core/importer.js';
 import { WALLPAPERS, applyWallpaper, saveCustomWallpaper, hasCustomWallpaper } from './wallpapers.js';
 import { EQ_FREQUENCIES, EQ_PRESETS } from '../audio/dsp/eqNode.js';
 import { setArtistPhotosBulk } from '../core/artistPhotos.js';
@@ -15,7 +20,7 @@ import { getInstallState, promptInstall, onInstallChange, isIOSDevice, isAndroid
  * ODINE — Horizontal Tabbed Settings Modal
  * Categories: Appearance | Playback | Lyrics | Library & PWA
  */
-export function initSettingsModal() {
+export function initSettingsModal(handlers = {}) {
   const modal = document.getElementById('settings-modal');
   const root = document.documentElement;
   const mqDark = window.matchMedia('(prefers-color-scheme: dark)');
@@ -88,6 +93,9 @@ export function initSettingsModal() {
       pane.classList.toggle('active', pane.dataset.setPane === tabName);
     });
     if (tabName === 'library' || tabName === 'library-permissions') refreshPermStatus();
+    if (tabName === 'library' || tabName === 'library-folders') {
+      if (typeof renderFoldersManager === 'function') renderFoldersManager();
+    }
   };
 
   tabs.forEach((btn) => {
@@ -233,6 +241,7 @@ export function initSettingsModal() {
     returnFocus = trigger || null;
     modal.classList.add('open');
     refreshPermStatus();
+    if (typeof renderFoldersManager === 'function') renderFoldersManager();
     renderInstallState();
     const closeBtn = modal.querySelector('[data-action="close-settings"]');
     if (closeBtn) closeBtn.focus();
@@ -762,8 +771,195 @@ export function initSettingsModal() {
     }
   });
 
+  // ── Library Folders Manager & First-Run Wizard Replay ──
+  const foldersBadge = document.getElementById('set-folders-badge');
+  const foldersListEl = document.getElementById('set-folders-list');
+  const autoSyncGlobalSw = document.getElementById('set-auto-sync-folders');
+  const addFolderBtn = document.getElementById('btn-folder-add');
+  const syncAllBtn = document.getElementById('btn-folder-sync-all');
+  const replayFirstRunBtn = document.getElementById('btn-replay-firstrun');
+
+  const formatSyncTime = (ts) => {
+    if (!ts) return t('folders.neverSynced');
+    try {
+      const locale = store.get('settings').lang === 'fa' ? 'fa-IR' : 'en-US';
+      const formatted = new Intl.DateTimeFormat(locale, {
+        month: 'short',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      }).format(new Date(ts));
+      return t('folders.lastSynced', { time: formatted });
+    } catch {
+      return t('folders.neverSynced');
+    }
+  };
+
+  const escapeHtml = (str) =>
+    String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+
+  const renderFoldersManager = async () => {
+    if (autoSyncGlobalSw) {
+      autoSyncGlobalSw.setAttribute(
+        'aria-checked',
+        String(store.get('settings').autoSyncFolders !== false),
+      );
+    }
+    const sources = await inspectFolderSources(store.get('tracks')).catch(() => []);
+    if (foldersBadge) {
+      if (sources.length > 0) {
+        foldersBadge.textContent = t('folders.navBadge', { count: sources.length });
+        foldersBadge.classList.remove('is-muted');
+        const hasPrompt = sources.some((s) => s.permission === 'prompt');
+        foldersBadge.classList.toggle('is-warn', hasPrompt);
+        foldersBadge.classList.toggle('is-ok', !hasPrompt);
+      } else {
+        foldersBadge.textContent = '';
+        foldersBadge.classList.add('is-muted');
+        foldersBadge.classList.remove('is-warn', 'is-ok');
+      }
+    }
+    if (!foldersListEl) return;
+    if (!sources.length) {
+      foldersListEl.innerHTML = `<div class="folders-empty">${escapeHtml(t('folders.empty'))}</div>`;
+      if (syncAllBtn) syncAllBtn.disabled = true;
+      return;
+    }
+    if (syncAllBtn) syncAllBtn.disabled = false;
+    foldersListEl.innerHTML = sources
+      .map((s) => {
+        const permLabel =
+          s.permission === 'granted'
+            ? t('folders.statusGranted')
+            : s.permission === 'prompt'
+              ? t('folders.statusPrompt')
+              : t('folders.statusUnsupported');
+        const permCls =
+          s.permission === 'granted'
+            ? 'is-ok'
+            : s.permission === 'prompt'
+              ? 'is-warn'
+              : 'is-muted';
+        return `
+          <div class="folder-card" data-folder-id="${escapeHtml(s.id)}">
+            <div class="folder-card-top">
+              <div class="folder-card-info">
+                <span class="folder-card-ic" aria-hidden="true">
+                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z" />
+                  </svg>
+                </span>
+                <div class="folder-card-text">
+                  <span class="folder-card-name">${escapeHtml(s.name)}</span>
+                  <span class="folder-card-meta">${escapeHtml(t('folders.tracksCount', { count: s.trackCount }))} · ${escapeHtml(formatSyncTime(s.lastSyncedAt))}</span>
+                </div>
+              </div>
+              <span class="folder-pill ${permCls}">${escapeHtml(permLabel)}</span>
+            </div>
+            <div class="folder-card-actions">
+              <div class="folder-btns">
+                ${
+                  s.permission === 'prompt'
+                    ? `<button class="btn btn-primary" type="button" data-folder-grant="${escapeHtml(s.id)}">${escapeHtml(t('folders.grantAccess'))}</button>`
+                    : ''
+                }
+                <button class="btn" type="button" data-folder-sync="${escapeHtml(s.id)}">${escapeHtml(t('folders.syncOne'))}</button>
+                <button class="btn btn-danger" type="button" data-folder-remove="${escapeHtml(s.id)}" data-folder-name="${escapeHtml(s.name)}">${escapeHtml(t('folders.remove'))}</button>
+              </div>
+              <label class="folder-autosync-label">
+                <button
+                  class="switch"
+                  type="button"
+                  role="switch"
+                  aria-checked="${s.autoSync ? 'true' : 'false'}"
+                  data-folder-autosync="${escapeHtml(s.id)}"
+                ></button>
+                <span>${escapeHtml(t('folders.autoSyncTag'))}</span>
+              </label>
+            </div>
+          </div>`;
+      })
+      .join('');
+  };
+
+  autoSyncGlobalSw?.addEventListener('click', () => {
+    const next = !(store.get('settings').autoSyncFolders !== false);
+    store.updateSettings({ autoSyncFolders: next });
+    autoSyncGlobalSw.setAttribute('aria-checked', String(next));
+  });
+
+  addFolderBtn?.addEventListener('click', async () => {
+    if (typeof handlers.onAddFolder === 'function') {
+      await handlers.onAddFolder();
+      renderFoldersManager();
+    }
+  });
+
+  syncAllBtn?.addEventListener('click', async () => {
+    if (typeof handlers.onSyncAllFolders === 'function') {
+      syncAllBtn.disabled = true;
+      try {
+        await handlers.onSyncAllFolders({ requestPermission: true });
+      } finally {
+        syncAllBtn.disabled = false;
+        renderFoldersManager();
+      }
+    }
+  });
+
+  foldersListEl?.addEventListener('click', async (e) => {
+    const grantBtn = e.target.closest('[data-folder-grant]');
+    if (grantBtn && typeof handlers.onGrantFolder === 'function') {
+      await handlers.onGrantFolder(grantBtn.dataset.folderGrant);
+      renderFoldersManager();
+      return;
+    }
+    const syncBtn = e.target.closest('[data-folder-sync]');
+    if (syncBtn && typeof handlers.onSyncFolder === 'function') {
+      syncBtn.disabled = true;
+      try {
+        await handlers.onSyncFolder(syncBtn.dataset.folderSync);
+      } finally {
+        syncBtn.disabled = false;
+        renderFoldersManager();
+      }
+      return;
+    }
+    const removeBtn = e.target.closest('[data-folder-remove]');
+    if (removeBtn && typeof handlers.onRemoveFolder === 'function') {
+      await handlers.onRemoveFolder(
+        removeBtn.dataset.folderRemove,
+        removeBtn.dataset.folderName || '',
+      );
+      renderFoldersManager();
+      return;
+    }
+    const autoBtn = e.target.closest('[data-folder-autosync]');
+    if (autoBtn) {
+      const next = autoBtn.getAttribute('aria-checked') !== 'true';
+      await toggleFolderAutoSync(autoBtn.dataset.folderAutosync, next);
+      autoBtn.setAttribute('aria-checked', String(next));
+      bus.emit('folders:changed');
+    }
+  });
+
+  replayFirstRunBtn?.addEventListener('click', () => {
+    close();
+    if (typeof handlers.onReplayFirstRun === 'function') {
+      handlers.onReplayFirstRun();
+    }
+  });
+
+  bus.on('folders:changed', renderFoldersManager);
+  bus.on('i18n:changed', renderFoldersManager);
+
   applyAll();
   renderWallGrid();
+  renderFoldersManager();
   applyWallpaper(store.get('settings').wallpaper || 'none');
   return { open, close, isOpen: () => modal.classList.contains('open') };
 }
