@@ -1,0 +1,94 @@
+/* ==========================================================================
+   ODINE — Native Android APK Polish Layer
+   Activated exclusively inside the standalone APK (data-platform="android-apk")
+   so desktop & mobile web PWA layouts remain untouched.
+   ========================================================================== */
+
+html[data-platform="android-apk"] {
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+  touch-action: manipulation;
+}
+
+html[data-platform="android-apk"] body {
+  overscroll-behavior-y: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Re-enable selection inside editable inputs and lyric textareas */
+html[data-platform="android-apk"] input,
+html[data-platform="android-apk"] textarea,
+html[data-platform="android-apk"] [contenteditable="true"] {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+/* Hide desktop-like scrollbars for a clean native app feel */
+html[data-platform="android-apk"] ::-webkit-scrollbar {
+  display: none;
+}
+html[data-platform="android-apk"] * {
+  scrollbar-width: none;
+}
+
+/* Subtle native touch press feedback on interactive controls */
+html[data-platform="android-apk"] .btn:active,
+html[data-platform="android-apk"] .icon-btn:active,
+html[data-platform="android-apk"] .nav-item:active,
+html[data-platform="android-apk"] .bnav-btn:active,
+html[data-platform="android-apk"] .chip:active,
+html[data-platform="android-apk"] .track-row:active,
+html[data-platform="android-apk"] .album-card:active,
+html[data-platform="android-apk"] .artist-card:active {
+  transform: scale(0.965);
+  transition: transform 90ms ease-out;
+}
+
+/* Roomier, thumb-friendly bottom navigation & cards in APK mode */
+html[data-platform="android-apk"] .bottom-nav {
+  background: color-mix(in srgb, var(--surface, #101218) 92%, transparent);
+  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: blur(22px) saturate(160%);
+  border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  padding-bottom: max(6px, env(safe-area-inset-bottom));
+}
+
+html[data-platform="android-apk"] .bnav-btn {
+  min-height: 52px;
+  border-radius: 14px;
+  transition: color 140ms ease, background-color 160ms ease, transform 90ms ease-out;
+}
+
+html[data-platform="android-apk"] .bnav-btn.active {
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
+}
+
+/* Cleaner floating mini-player bar with comfortable breathing room */
+html[data-platform="android-apk"] .player-bar {
+  border-radius: 16px;
+  margin: 0 8px 6px;
+  border: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  box-shadow: 0 8px 28px rgba(0, 0, 0, 0.38);
+}
+
+/* Slightly larger tap targets for audio & lyric actions on touch screens */
+html[data-platform="android-apk"] .icon-btn {
+  min-width: 40px;
+  min-height: 40px;
+}
+
+/* Smooth momentum scrolling inside primary scroll containers */
+html[data-platform="android-apk"] .main-scroll,
+html[data-platform="android-apk"] .set-body,
+html[data-platform="android-apk"] .np-lyrics-scroll,
+html[data-platform="android-apk"] .panel-body {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+}
+
+/* Crisp elevated modal sheets on Android */
+html[data-platform="android-apk"] .modal-sheet {
+  border-radius: 22px 22px 0 0;
+  box-shadow: 0 -10px 40px rgba(0, 0, 0, 0.5);
+}

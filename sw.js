@@ -33,6 +33,7 @@ const APP_SHELL = [
   "./styles/miniPlayer.css",
   "./styles/kineticLyrics.css",
   "./styles/firstRun.css",
+  "./styles/apk.css",
   "./src/main.js",
   "./src/pwa.js",
   "./src/core/eventBus.js",

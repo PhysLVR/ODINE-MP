@@ -70,6 +70,9 @@
               ? "dark"
               : "light";
           if (s.accent) r.dataset.accent = s.accent;
+          if (navigator.userAgent && navigator.userAgent.indexOf("ODINE-APK") !== -1) {
+            r.dataset.platform = "android-apk";
+          }
           r.dataset.booting = "true";
         } catch (e) {
           document.documentElement.dataset.booting = "true";
@@ -298,6 +301,7 @@
     <link rel="stylesheet" href="./styles/miniPlayer.css" />
     <link rel="stylesheet" href="./styles/kineticLyrics.css" />
     <link rel="stylesheet" href="./styles/firstRun.css" />
+    <link rel="stylesheet" href="./styles/apk.css" />
   </head>
   <body>
     <div id="app-boot-skeleton" aria-hidden="true">
