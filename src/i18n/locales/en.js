@@ -718,10 +718,28 @@ export const en = {
     bannerDismiss: 'Dismiss',
     syncing: 'Syncing “{name}”…',
     syncDoneNew: 'Sync complete: {count} new track(s) added',
+    syncDoneRemoved: 'Sync complete: {removed} missing track(s) removed',
+    syncDoneNewAndRemoved: 'Sync complete: {count} added, {removed} missing removed',
     syncDoneUpToDate: 'All folders are up to date',
     syncNeedsPerm: 'Grant folder access to sync “{name}”',
     removeConfirm: 'Remove “{name}” from managed folders? (Existing tracks stay in your library)',
     grantedToast: 'Folder access granted for “{name}”'
+  },
+  import: {
+    scanning: 'Scanning folder… {count} files found',
+    pickerFailed: 'Folder picker failed; tap again to open the classic picker',
+    scanFailed: 'Folder scan did not finish; tap “Add folder” again (classic mode this time)',
+    folderEmpty: 'No audio or LRC files found in this folder',
+    iosHint: 'Folder selection is not supported on iPhone/iPad; pick multiple audio files instead',
+    importFailed: 'Import failed; please try again'
+  },
+  creator: {
+    heading: 'About the Creator',
+    name: 'Hadi Abdollahi',
+    website: 'Website',
+    github: 'GitHub',
+    email: 'Email',
+    bio: 'Physics student and instructor building simple, offline tools for class and study. Bug reports and suggestions are always welcome.'
   }
 };
 

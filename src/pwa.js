@@ -31,17 +31,7 @@ function setPersistedInstalled(val) {
   }
 }
 
-export function isNativeCapacitor() {
-  return Boolean(
-    typeof window !== 'undefined' &&
-    window.Capacitor &&
-    typeof window.Capacitor.isNativePlatform === 'function' &&
-    window.Capacitor.isNativePlatform()
-  );
-}
-
 export function isStandaloneMode() {
-  if (isNativeCapacitor()) return true;
   if (window.navigator.standalone === true) return true;
   if (!window.matchMedia) return false;
   return (
@@ -61,12 +51,11 @@ export function isAndroidDevice() {
 }
 
 export function canPromptInstall() {
-  if (isNativeCapacitor()) return false;
   return Boolean(deferredPrompt || window.__odineInstallPrompt);
 }
 
 export function isAppInstalled() {
-  return isNativeCapacitor() || installed || isStandaloneMode();
+  return installed || isStandaloneMode();
 }
 
 function emit() {
@@ -126,8 +115,6 @@ async function checkRelatedInstalledApps() {
 }
 
 export function initPwaInstall() {
-  if (isNativeCapacitor()) return;
-
   if (isStandaloneMode()) {
     setPersistedInstalled(true);
   }

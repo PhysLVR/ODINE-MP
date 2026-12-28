@@ -8,7 +8,6 @@ import {
   isAndroid,
   isIOS,
 } from '../core/importer.js';
-import { isNativeCapacitor } from '../pwa.js';
 
 /**
  * ODINE — First-Run Setup Dialog (inspired by Lector-Engine FirstRun.svelte)
@@ -33,12 +32,12 @@ function esc(str) {
 
 function getPlatformFolderHint() {
   if (isIOS()) return t('firstRun.folderHintIos');
-  if (isAndroid() || isNativeCapacitor()) return t('firstRun.folderHintAndroid');
+  if (isAndroid()) return t('firstRun.folderHintAndroid');
   return t('firstRun.folderHintDesktop');
 }
 
 function canUseFolderPicker() {
-  return supportsNativeDirectoryPicker() && !isNativeCapacitor() && !isIOS();
+  return supportsNativeDirectoryPicker() && !isIOS();
 }
 
 function applyThemeQuick(theme) {

@@ -1,5 +1,9 @@
 import { store } from "./core/store.js";
 import { bus } from "./core/eventBus.js";
+import {
+  pruneRemovedTracksFromState,
+  showSyncResultToast,
+} from "./core/folderSync.js";
 import { debounce, generateId, hashToPlaceholder } from "./core/utils.js";
 import {
   supportsNativeDirectoryPicker,
@@ -55,7 +59,7 @@ import { stats } from "./core/stats.js";
 import { initBatchLyricsModal } from "./ui/batchLyricsModal.js";
 import { router } from "./core/router.js";
 import { multiSelect } from "./ui/multiSelect.js";
-import { initPwaInstall, isNativeCapacitor } from "./pwa.js";
+import { initPwaInstall } from "./pwa.js";
 import { openFirstRun, maybeShowFirstRun } from "./ui/firstRun.js";
 
 /**
@@ -319,12 +323,11 @@ async function syncFolderWithUI(sourceId, { requestPermission = true } = {}) {
       },
       onBatch: (batchTracks) => appendSyncedTracks(batchTracks),
     });
+    if (res.removedIds?.length) pruneRemovedTracksFromState(res.removedIds);
     if (res.status === "needs-permission") {
       showToast(t("folders.syncNeedsPerm", { name: res.name || name }));
-    } else if (res.imported > 0) {
-      showToast(t("folders.syncDoneNew", { count: res.imported }));
-    } else if (res.status === "ok") {
-      showToast(t("folders.syncDoneUpToDate"));
+    } else if (res.status === "ok" || res.imported > 0 || res.removed > 0) {
+      showSyncResultToast(res.imported || 0, res.removed || 0);
     }
     bus.emit("folders:changed");
     await refreshFolderPermBanner();
@@ -354,18 +357,15 @@ async function syncAllFoldersWithUI({
     },
     onBatch: (batchTracks) => appendSyncedTracks(batchTracks),
   });
+  if (res.removedIds?.length) pruneRemovedTracksFromState(res.removedIds);
   if (requestPermission) {
-    if (res.totalImported > 0) {
-      showToast(t("folders.syncDoneNew", { count: res.totalImported }));
-    } else {
-      showToast(t("folders.syncDoneUpToDate"));
-    }
+    showSyncResultToast(res.totalImported || 0, res.totalRemoved || 0);
     importHideTimer = setTimeout(
       () => setImportProgressUI({ open: false }),
       900,
     );
-  } else if (res.totalImported > 0) {
-    showToast(t("folders.syncDoneNew", { count: res.totalImported }));
+  } else if (res.totalImported > 0 || res.totalRemoved > 0) {
+    showSyncResultToast(res.totalImported || 0, res.totalRemoved || 0);
   }
   bus.emit("folders:changed");
   await refreshFolderPermBanner();
@@ -397,9 +397,9 @@ async function importFiles(fileList) {
 }
 
 function openClassicFolderPicker(folderInput) {
-  // iOS Safari and Capacitor Android WebView cannot safely use webkitdirectory — use multi-file picker.
-  if (isNativeCapacitor() || isIOS()) {
-    if (isIOS()) showToast(importMsg("iosHint"));
+  // iOS Safari cannot safely use webkitdirectory — use multi-file picker.
+  if (isIOS()) {
+    showToast(importMsg("iosHint"));
     document.getElementById("file-input-audio")?.click();
     return;
   }
@@ -412,7 +412,7 @@ function openClassicFolderPicker(folderInput) {
 async function openNativeOrFallbackFolder(folderInput) {
   // Classic path runs SYNCHRONOUSLY inside the tap gesture (mobile file inputs
   // ignore .click() once transient user activation is gone).
-  if (isNativeCapacitor() || forceClassicFolder || !supportsNativeDirectoryPicker()) {
+  if (forceClassicFolder || !supportsNativeDirectoryPicker()) {
     openClassicFolderPicker(folderInput);
     return;
   }
@@ -2155,7 +2155,7 @@ async function boot() {
 
   // 8. PWA install prompt + Service Worker for offline use
   initPwaInstall();
-  if (!isNativeCapacitor() && "serviceWorker" in navigator && location.protocol !== "file:") {
+  if ("serviceWorker" in navigator && location.protocol !== "file:") {
     const swBase = location.pathname.startsWith("/ODINE-MP")
       ? "/ODINE-MP/"
       : "./";

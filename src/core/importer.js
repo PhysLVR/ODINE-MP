@@ -1,14 +1,18 @@
 import { db } from "../storage/db.js";
 import { store } from "./store.js";
+import { t } from "../i18n/index.js";
 import { parseAudioFileTags } from "../audio/tags.js";
-import { embedLyricsInMp3, writeId3TagsAndLyrics } from "../audio/tagWriter.js";
+import {
+  embedLyricsInMp3,
+  writeId3TagsAndLyrics,
+  writeAudioTagsAndLyrics,
+} from "../audio/tagWriter.js";
 import { parseLyrics, serializeToLrc } from "../lyrics/parser.js";
 import {
   generateId,
   hashToPlaceholder,
   normalizeText,
   stripExtension,
-  toLocaleDigits,
 } from "./utils.js";
 
 /**
@@ -72,42 +76,9 @@ function abortError() {
   return err;
 }
 
-/* ── Localized import-flow messages (self-contained) ────────── */
-const IMPORT_MSG = {
-  fa: {
-    scanning: "در حال اسکن پوشه… {count} فایل پیدا شد",
-    pickerFailed:
-      "انتخاب‌گر پوشه باز نشد؛ یک‌بار دیگر بزنید تا انتخاب‌گر کلاسیک باز شود",
-    scanFailed:
-      "اسکن پوشه کامل نشد؛ دوباره «افزودن پوشه» را بزنید (این‌بار حالت کلاسیک)",
-    folderEmpty: "در این پوشه هیچ فایل صوتی یا LRC پیدا نشد",
-    iosHint:
-      "در iPhone/iPad انتخاب پوشه پشتیبانی نمی‌شود؛ آهنگ‌ها را به‌صورت چندتایی انتخاب کنید",
-    importFailed: "افزودن آهنگ‌ها ناموفق بود؛ لطفاً دوباره تلاش کنید",
-  },
-  en: {
-    scanning: "Scanning folder… {count} files found",
-    pickerFailed: "Folder picker failed; tap again to open the classic picker",
-    scanFailed:
-      "Folder scan did not finish; tap “Add folder” again (classic mode this time)",
-    folderEmpty: "No audio or LRC files found in this folder",
-    iosHint:
-      "Folder selection is not supported on iPhone/iPad; pick multiple audio files instead",
-    importFailed: "Import failed; please try again",
-  },
-};
+/* ── Localized import-flow messages (delegates to main i18n) ─ */
 export function importMsg(key, params = {}) {
-  const lang = document.documentElement.lang === "fa" ? "fa" : "en";
-  const useFaDigits =
-    lang === "fa" && store.get("settings")?.persianDigits !== false;
-  const template = IMPORT_MSG[lang][key] || IMPORT_MSG.en[key] || key;
-  return String(template).replace(/\{(\w+)\}/g, (_, k) => {
-    const val = params[k];
-    if (val === undefined) return `{${k}}`;
-    return typeof val === "number"
-      ? toLocaleDigits(String(val), useFaDigits)
-      : String(val);
-  });
+  return t(`import.${key}`, params);
 }
 
 /* ── Dedicated Web Worker (desktop only) ────────────────────── */
@@ -452,9 +423,56 @@ export async function syncFolderSource(
   await relinkLegacyTracksToSource(source, existingTracks);
 
   const entries = await collectFolderEntries(source.handle, { signal, onFound });
+
+  // Detect & prune tracks from this folder whose files were deleted or moved.
+  // Only run on a full, non-aborted scan to avoid accidental removals.
+  const removedIds = [];
+  if (!signal?.aborted) {
+    const presentRelPaths = new Set();
+    const presentFileKeys = new Set();
+    for (const e of entries) {
+      if (!e?.file || !AUDIO_EXT_RE.test(e.file.name || "")) continue;
+      if (e.relPath) presentRelPaths.add(String(e.relPath).toLowerCase());
+      const fk = `${(e.file.name || "").toLowerCase()}::${e.file.size || 0}`;
+      presentFileKeys.add(fk);
+    }
+    const candidates = (existingTracks || []).filter(
+      (tr) => tr && tr.sourceId === sourceId,
+    );
+    for (const tr of candidates) {
+      const rel = tr.relPath ? String(tr.relPath).toLowerCase() : "";
+      const fk = tr.fileKey ? String(tr.fileKey).toLowerCase() : "";
+      const stillExists =
+        (rel && presentRelPaths.has(rel)) || (fk && presentFileKeys.has(fk));
+      if (!stillExists) {
+        removedIds.push(tr.id);
+      }
+    }
+    if (removedIds.length) {
+      for (const id of removedIds) {
+        try {
+          await db.deleteTrack(id);
+        } catch {
+          /* ignore individual deletion errors */
+        }
+        if (memoryBlobs && typeof memoryBlobs.delete === "function") {
+          memoryBlobs.delete(id);
+        }
+      }
+    }
+  }
+
   if (!entries.length) {
     await markFolderSourceSynced(sourceId);
-    return { sourceId, name: folderName, status: "ok", imported: 0, skipped: 0 };
+    return {
+      sourceId,
+      name: folderName,
+      status: "ok",
+      imported: 0,
+      skipped: 0,
+      removed: removedIds.length,
+      removedIds,
+    };
   }
   const res = await streamImportEntries(entries, {
     existingTracks,
@@ -472,6 +490,8 @@ export async function syncFolderSource(
     status: res.cancelled ? "cancelled" : "ok",
     imported: res.imported || 0,
     skipped: res.skipped || 0,
+    removed: removedIds.length,
+    removedIds,
   };
 }
 
@@ -490,6 +510,8 @@ export async function syncAllFolderSources({
   const results = [];
   let totalImported = 0;
   let totalSkipped = 0;
+  let totalRemoved = 0;
+  const removedIds = [];
   let needsPermission = 0;
   const workingTracks = [...existingTracks];
   for (const s of targets) {
@@ -505,13 +527,29 @@ export async function syncAllFolderSources({
         workingTracks.push(...batchTracks);
         onBatch(batchTracks, meta);
       },
-    }).catch(() => ({ sourceId: s.id, name: s.name || "Folder", status: "error", imported: 0, skipped: 0 }));
+    }).catch(() => ({
+      sourceId: s.id,
+      name: s.name || "Folder",
+      status: "error",
+      imported: 0,
+      skipped: 0,
+      removed: 0,
+      removedIds: [],
+    }));
     results.push(res);
     totalImported += res.imported || 0;
     totalSkipped += res.skipped || 0;
+    totalRemoved += res.removed || 0;
+    if (res.removedIds?.length) {
+      const rmSet = new Set(res.removedIds);
+      removedIds.push(...res.removedIds);
+      for (let i = workingTracks.length - 1; i >= 0; i--) {
+        if (rmSet.has(workingTracks[i].id)) workingTracks.splice(i, 1);
+      }
+    }
     if (res.status === "needs-permission") needsPermission++;
   }
-  return { results, totalImported, totalSkipped, needsPermission };
+  return { results, totalImported, totalSkipped, totalRemoved, removedIds, needsPermission };
 }
 
 async function resolveFileFromSource(source, track) {
@@ -1260,7 +1298,7 @@ export async function resolveTrackBlob(trackId, memoryBlobs) {
 async function writeTaggedBlobToHandleOrDownload(
   track,
   taggedBlob,
-  { onBeforeWrite, onAfterWrite, suffix = "_updated" } = {},
+  { onBeforeWrite, onAfterWrite, suffix = "_updated", extOverride = null } = {},
 ) {
   const handle = await db.getHandle(track.id).catch(() => null);
   let writeError = null;
@@ -1318,7 +1356,8 @@ async function writeTaggedBlobToHandleOrDownload(
 
   const a = document.createElement("a");
   a.href = URL.createObjectURL(taggedBlob);
-  a.download = `${(track.title || "track").replace(/[\\/:*?"<>|]/g, "_")}${suffix}.mp3`;
+  const ext = extOverride || `.${(track.format || "mp3").toLowerCase().replace(/^mp4$/, "m4a")}`;
+  a.download = `${(track.title || "track").replace(/[\\/:*?"<>|]/g, "_")}${suffix}${ext}`;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 3000);
   return {
@@ -1329,7 +1368,7 @@ async function writeTaggedBlobToHandleOrDownload(
 }
 
 /**
- * Embeds lyrics (USLT + SYLT) into an MP3 file.
+ * Embeds lyrics into an MP3, FLAC, or M4A file.
  * Writes directly back to disk via FileSystemFileHandle when writable; otherwise downloads.
  */
 export async function embedLyricsIntoTrackFile(
@@ -1341,27 +1380,24 @@ export async function embedLyricsIntoTrackFile(
   hooks = {},
 ) {
   if (!track) throw new Error("no-track");
-  if ((track.format || "").toUpperCase() !== "MP3") {
-    throw new Error("not-mp3");
-  }
   const blob = await resolveTrackBlob(track.id, memoryBlobs);
   if (!blob) throw new Error("no-blob");
-  const taggedBlob = await embedLyricsInMp3(
+  const { blob: taggedBlob, ext } = await writeAudioTagsAndLyrics(
     blob,
-    lrcText,
-    parsedLines,
-    langCode,
+    { lrcText, parsedLines, lang: langCode },
+    track.format,
   );
   if (memoryBlobs?.has(track.id)) memoryBlobs.set(track.id, taggedBlob);
   rememberHandleBlob(track.id, taggedBlob);
   return writeTaggedBlobToHandleOrDownload(track, taggedBlob, {
     ...hooks,
     suffix: "_lyrics",
+    extOverride: ext,
   });
 }
 
 /**
- * Embeds full ID3v2.3 tags, optional album art, and optional lyrics into an MP3 file.
+ * Embeds full tags, optional album art, and optional lyrics into an MP3, FLAC, or M4A file.
  */
 export async function embedTagsAndLyricsIntoTrackFile(
   track,
@@ -1370,16 +1406,18 @@ export async function embedTagsAndLyricsIntoTrackFile(
   hooks = {},
 ) {
   if (!track) throw new Error("no-track");
-  if ((track.format || "").toUpperCase() !== "MP3") {
-    throw new Error("not-mp3");
-  }
   const blob = await resolveTrackBlob(track.id, memoryBlobs);
   if (!blob) throw new Error("no-blob");
-  const taggedBlob = await writeId3TagsAndLyrics(blob, tagOpts);
+  const { blob: taggedBlob, ext } = await writeAudioTagsAndLyrics(
+    blob,
+    tagOpts,
+    track.format,
+  );
   if (memoryBlobs?.has(track.id)) memoryBlobs.set(track.id, taggedBlob);
   rememberHandleBlob(track.id, taggedBlob);
   return writeTaggedBlobToHandleOrDownload(track, taggedBlob, {
     ...hooks,
     suffix: "_tagged",
+    extOverride: ext,
   });
 }

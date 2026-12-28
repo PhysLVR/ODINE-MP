@@ -1,5 +1,5 @@
 const SHELL_PREFIX = "odine-shell-";
-const CACHE_NAME = `${SHELL_PREFIX}v30`;
+const CACHE_NAME = `${SHELL_PREFIX}v31`;
 const HOSTNAME = self.location.hostname;
 const IS_LOCAL_DEV =
   HOSTNAME === "127.0.0.1" ||
@@ -44,7 +44,9 @@ const APP_SHELL = [
   "./src/core/artistPhotos.js",
   "./src/core/relatedTracks.js",
   "./src/core/importer.js",
+  "./src/core/folderSync.js",
   "./src/core/importWorker.js",
+  "./src/core/playlistIO.js",
   "./src/core/treemapLayout.js",
   "./src/i18n/index.js",
   "./src/i18n/locales/fa.js",
@@ -53,6 +55,7 @@ const APP_SHELL = [
   "./src/lyrics/parser.js",
   "./src/lyrics/controller.js",
   "./src/lyrics/lrclib.js",
+  "./src/lyrics/lyricsplus.js",
   "./src/lyrics/netease.js",
   "./src/lyrics/quran.js",
   "./src/lyrics/translator.js",
@@ -81,6 +84,8 @@ const APP_SHELL = [
   "./src/ui/audioDrawer.js",
   "./src/ui/settingsModal.js",
   "./src/ui/batchLyricsModal.js",
+  "./src/ui/multiSelect.js",
+  "./src/ui/slidingPills.js",
   "./src/ui/firstRun.js",
 ];
 

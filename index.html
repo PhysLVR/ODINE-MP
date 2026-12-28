@@ -59,7 +59,7 @@
       (function () {
         try {
           var s = JSON.parse(localStorage.getItem("odine_settings") || "{}");
-          var lang = s.lang === "fa" ? "fa" : s.lang === "en" ? "en" : "en";
+          var lang = s.lang === "fa" ? "fa" : s.lang === "en" ? "en" : "fa";
           var r = document.documentElement;
           r.lang = lang;
           r.dir = lang === "fa" ? "rtl" : "ltr";
@@ -3856,6 +3856,59 @@
                   <span>LRCLIB &amp; NetEase</span>
                 </div>
               </div>
+
+              <article class="about-creator-card">
+                <div class="about-creator-head">
+                  <div class="about-creator-meta">
+                    <span class="about-creator-label" data-i18n="creator.heading">دربارهٔ سازنده</span>
+                    <div class="about-creator-name-row">
+                      <strong data-i18n="creator.name">هادی عبدالهی</strong>
+                      <span class="about-creator-handle" dir="ltr">@PhysLVR</span>
+                    </div>
+                  </div>
+                  <div class="about-creator-links">
+                    <a
+                      class="about-creator-link"
+                      href="https://physlvr.github.io/PhysLVR-Landing/"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <circle cx="12" cy="12" r="9.5" />
+                        <path d="M2.5 12h19" />
+                        <path d="M12 2.5a14 14 0 0 1 0 19" />
+                        <path d="M12 2.5a14 14 0 0 0 0 19" />
+                      </svg>
+                      <span data-i18n="creator.website">وب‌سایت</span>
+                    </a>
+                    <a
+                      class="about-creator-link"
+                      href="https://github.com/PhysLVR"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <polyline points="16 18 22 12 16 6" />
+                        <polyline points="8 6 2 12 8 18" />
+                      </svg>
+                      <span data-i18n="creator.github">گیت‌هاب</span>
+                    </a>
+                    <a
+                      class="about-creator-link"
+                      href="mailto:PhysLVR@gmail.com"
+                    >
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <rect x="3" y="5" width="18" height="14" rx="2" />
+                        <polyline points="3 7 12 13 21 7" />
+                      </svg>
+                      <span data-i18n="creator.email">ایمیل</span>
+                    </a>
+                  </div>
+                </div>
+                <p class="about-creator-bio" data-i18n="creator.bio">
+                  دانشجو و مدرس فیزیک؛ سازندهٔ ابزارهای ساده و آفلاین برای کلاس و مطالعه. از گزارش اشکال یا پیشنهاد استقبال می‌شود.
+                </p>
+              </article>
             </section>
           </div>
         </div>
