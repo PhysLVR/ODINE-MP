@@ -144,10 +144,163 @@ async function parseTagsOffThread(file) {
   });
 }
 
+const SAF_STREAM_BASE = "https://odine.local/__odine_saf__?uri=";
+let safScanSeq = 0;
+const safScanHandlers = new Map();
+let safPickResolver = null;
+
+export function hasNativeSafBridge() {
+  return Boolean(
+    typeof window !== "undefined" &&
+      window.OdineNativeSAF &&
+      typeof window.OdineNativeSAF.isAvailable === "function" &&
+      window.OdineNativeSAF.isAvailable(),
+  );
+}
+
+async function fetchSafFile(meta) {
+  const uri = meta?.uri || meta?.safUri;
+  if (!uri) throw new Error("missing-saf-uri");
+  const res = await fetch(`${SAF_STREAM_BASE}${encodeURIComponent(uri)}`);
+  if (!res.ok) throw new Error(`saf-fetch-${res.status}`);
+  const blob = await res.blob();
+  return new File([blob], meta.name || "audio", {
+    type: meta.mime || meta.safMime || blob.type || "application/octet-stream",
+    lastModified: meta.lastModified || Date.now(),
+  });
+}
+
+function createSafFolderHandle(treeUri, name = "Folder") {
+  return {
+    kind: "directory",
+    name: name || "Folder",
+    isSafBridge: true,
+    treeUri,
+    async queryPermission() {
+      if (!hasNativeSafBridge()) return "prompt";
+      try {
+        return window.OdineNativeSAF.hasFolderPermission(treeUri)
+          ? "granted"
+          : "prompt";
+      } catch {
+        return "prompt";
+      }
+    },
+    async requestPermission() {
+      if (!hasNativeSafBridge()) return "denied";
+      try {
+        if (window.OdineNativeSAF.hasFolderPermission(treeUri)) return "granted";
+        return "prompt";
+      } catch {
+        return "prompt";
+      }
+    },
+    async isSameEntry(other) {
+      return Boolean(other?.isSafBridge && other.treeUri === treeUri);
+    },
+  };
+}
+
+function pickSafFolder() {
+  if (!hasNativeSafBridge()) return Promise.reject(new Error("unsupported"));
+  return new Promise((resolve, reject) => {
+    if (safPickResolver) {
+      const prev = safPickResolver;
+      safPickResolver = null;
+      prev.resolve(null);
+    }
+    safPickResolver = { resolve, reject };
+    window.__odineSafPickCallback = (res) => {
+      const pending = safPickResolver;
+      safPickResolver = null;
+      if (!pending) return;
+      if (res?.ok && res.uri) {
+        pending.resolve(createSafFolderHandle(res.uri, res.name || "Folder"));
+      } else if (res?.cancelled) {
+        pending.resolve(null);
+      } else {
+        pending.reject(new Error(res?.error || "picker-failed"));
+      }
+    };
+    try {
+      window.OdineNativeSAF.pickFolder();
+    } catch (err) {
+      safPickResolver = null;
+      reject(err);
+    }
+  });
+}
+
+async function scanSafFolder(treeUri, { signal = null, onFound = null } = {}) {
+  if (!hasNativeSafBridge()) throw new Error("unsupported");
+  const cbId = `saf_${++safScanSeq}_${Date.now()}`;
+  if (!window.__odineSafScanCallback) {
+    window.__odineSafScanCallback = (id, payload) => {
+      const h = safScanHandlers.get(id);
+      if (!h) return;
+      safScanHandlers.delete(id);
+      h.resolve(payload);
+    };
+    window.__odineSafScanProgress = (id, count) => {
+      const h = safScanHandlers.get(id);
+      if (h?.onFound) {
+        try {
+          h.onFound(count);
+        } catch {
+          /* ignore */
+        }
+      }
+    };
+  }
+  const payload = await new Promise((resolve, reject) => {
+    const onAbort = () => {
+      safScanHandlers.delete(cbId);
+      reject(abortError());
+    };
+    if (signal?.aborted) {
+      reject(abortError());
+      return;
+    }
+    if (signal) signal.addEventListener("abort", onAbort, { once: true });
+    safScanHandlers.set(cbId, {
+      onFound,
+      resolve: (res) => {
+        if (signal) signal.removeEventListener("abort", onAbort);
+        resolve(res);
+      },
+    });
+    try {
+      window.OdineNativeSAF.scanFolderAsync(treeUri, cbId);
+    } catch (err) {
+      if (signal) signal.removeEventListener("abort", onAbort);
+      safScanHandlers.delete(cbId);
+      reject(err);
+    }
+  });
+  if (!payload?.ok) {
+    throw new Error(payload?.error || "scan-failed");
+  }
+  const rawFiles = Array.isArray(payload.files) ? payload.files : [];
+  return rawFiles.map((f) => ({
+    file: {
+      name: f.name || "audio",
+      size: f.size || 0,
+      type: f.mime || "",
+      lastModified: f.lastModified || 0,
+    },
+    handle: null,
+    relPath: f.relPath || f.name || "audio",
+    safUri: f.uri,
+    safMime: f.mime || "",
+    isSafStub: true,
+  }));
+}
+
 export function supportsNativeDirectoryPicker() {
   return (
-    typeof window !== "undefined" &&
-    typeof window.showDirectoryPicker === "function"
+    hasNativeSafBridge() ||
+    (typeof window !== "undefined" &&
+      typeof window.showDirectoryPicker === "function")
   );
 }
 
@@ -177,6 +330,9 @@ function isLrcFile(file) {
  * Android: single 'read' call. Desktop: 'readwrite' first, one 'read' retry.
  */
 export async function pickNativeFolder() {
+  if (hasNativeSafBridge()) {
+    return pickSafFolder();
+  }
   if (!supportsNativeDirectoryPicker()) {
     throw new Error("unsupported");
   }
@@ -202,16 +358,37 @@ const deniedSourceIdsThisSession = new Set();
 
 export async function getFolderSources() {
   const list = await db.getMeta("folderSources", []).catch(() => []);
-  return Array.isArray(list) ? list : [];
+  if (!Array.isArray(list)) return [];
+  return list.map((s) => {
+    if (s?.safTreeUri && !s.handle) {
+      return { ...s, handle: createSafFolderHandle(s.safTreeUri, s.name) };
+    }
+    return s;
+  });
 }
 
 async function saveFolderSources(list) {
-  await db.setMeta("folderSources", list).catch(() => {});
+  const serializable = (Array.isArray(list) ? list : []).map((s) => {
+    if (s?.safTreeUri || s?.handle?.isSafBridge) {
+      const { handle, ...rest } = s;
+      return {
+        ...rest,
+        safTreeUri: s.safTreeUri || handle?.treeUri || null,
+        name: s.name || handle?.name || "Folder",
+      };
+    }
+    return s;
+  });
+  await db.setMeta("folderSources", serializable).catch(() => {});
 }
 
 async function findMatchingSourceIndex(list, dirHandle) {
   for (let i = 0; i < list.length; i++) {
     const s = list[i];
+    if (dirHandle?.isSafBridge && s?.safTreeUri) {
+      if (s.safTreeUri === dirHandle.treeUri) return i;
+      continue;
+    }
     if (!s?.handle) continue;
     try {
       if (typeof s.handle.isSameEntry === "function") {
@@ -260,6 +437,7 @@ export async function registerFolderSource(dirHandle) {
   if (idx >= 0) {
     const existing = list[idx];
     existing.handle = dirHandle;
+    if (dirHandle.isSafBridge) existing.safTreeUri = dirHandle.treeUri;
     existing.name = dirHandle.name || existing.name || "Folder";
     existing.lastSyncedAt = now;
     if (typeof existing.autoSync !== "boolean") existing.autoSync = true;
@@ -272,6 +450,7 @@ export async function registerFolderSource(dirHandle) {
   const entry = {
     id,
     handle: dirHandle,
+    safTreeUri: dirHandle.isSafBridge ? dirHandle.treeUri : null,
     name: dirHandle.name || "Folder",
     addedAt: now,
     lastSyncedAt: now,
@@ -354,6 +533,14 @@ export async function toggleFolderAutoSync(sourceId, enabled) {
 
 export async function removeFolderSource(sourceId, { deleteTracks = false } = {}) {
   const list = await getFolderSources();
+  const target = list.find((s) => s?.id === sourceId);
+  if (target?.safTreeUri && hasNativeSafBridge()) {
+    try {
+      window.OdineNativeSAF.removePersistedFolder(target.safTreeUri);
+    } catch {
+      /* ignore */
+    }
+  }
   const next = list.filter((s) => s?.id !== sourceId);
   await saveFolderSources(next);
   deniedSourceIdsThisSession.delete(sourceId);
@@ -629,6 +816,9 @@ export async function collectFolderEntries(
     stallTimeoutMs = SCAN_STALL_TIMEOUT_MS,
   } = {},
 ) {
+  if (dirHandle?.isSafBridge) {
+    return scanSafFolder(dirHandle.treeUri, { signal, onFound });
+  }
   const entries = [];
   const progress = { ts: Date.now() };
   const walker = walkDirectoryHandle(
@@ -840,7 +1030,15 @@ function registerTrackInDedup(dedup, { fileKey, title, artist, album }) {
 }
 
 async function processSingleAudio(entry, lrcByBase, sourceId = null) {
-  const { file, handle, relPath } = entry;
+  const { handle, relPath } = entry;
+  const file = entry.isSafStub
+    ? await fetchSafFile({
+        uri: entry.safUri,
+        name: entry.file?.name,
+        mime: entry.safMime,
+        lastModified: entry.file?.lastModified,
+      })
+    : entry.file;
   const tags = await parseTagsOffThread(file);
   const baseName = stripExtension(file.name);
   const id = generateId("trk");
@@ -905,7 +1103,8 @@ async function processSingleAudio(entry, lrcByBase, sourceId = null) {
     folder,
     relPath: relPath || file.name,
     sourceId: sourceId || null,
-    hasHandle: Boolean(handle),
+    safUri: entry.safUri || null,
+    hasHandle: Boolean(handle || entry.safUri),
     addedAt: Date.now(),
   };
 
@@ -955,8 +1154,15 @@ export async function streamImportEntries(
   }
 
   if (!audioEntries.length && lrcEntries.length) {
-    const text = await lrcEntries[0].file.text();
-    await onLrcOnly(text, lrcEntries[0].file.name);
+    const firstLrc = lrcEntries[0].isSafStub
+      ? await fetchSafFile({
+          uri: lrcEntries[0].safUri,
+          name: lrcEntries[0].file?.name,
+          mime: lrcEntries[0].safMime,
+        })
+      : lrcEntries[0].file;
+    const text = await firstLrc.text();
+    await onLrcOnly(text, firstLrc.name);
     return { imported: 0, skipped: 0, cancelled: false };
   }
 
@@ -964,7 +1170,14 @@ export async function streamImportEntries(
   for (const lrcEntry of lrcEntries) {
     try {
       const base = stripExtension(lrcEntry.file.name).toLowerCase();
-      lrcByBase.set(base, await lrcEntry.file.text());
+      const lrcFile = lrcEntry.isSafStub
+        ? await fetchSafFile({
+            uri: lrcEntry.safUri,
+            name: lrcEntry.file?.name,
+            mime: lrcEntry.safMime,
+          })
+        : lrcEntry.file;
+      lrcByBase.set(base, await lrcFile.text());
     } catch {
       /* ignore */
     }
@@ -1005,14 +1218,19 @@ export async function streamImportEntries(
     const lyricsRecords = [];
     for (const r of batchResults) {
       tracks.push(r.track);
-      // Session memory cache ALWAYS holds the lazy File snapshot (a cheap
-      // reference — audio bytes stay on disk). This guarantees zero permission
-      // prompts for playback/editing for the whole session after import.
-      if (memoryBlobs) memoryBlobs.set(r.track.id, r.file);
-      if (r.handle) {
-        handleRecords.push({ id: r.track.id, handle: r.handle });
-      } else if (autoSaveBlobs) {
-        blobRecords.push({ id: r.track.id, blob: r.file });
+      if (r.track.safUri) {
+        // Native SAF tracks stream lazily on demand from content:// URI —
+        // do not pin full audio bytes in RAM or duplicate them into IDB.
+      } else {
+        // Session memory cache ALWAYS holds the lazy File snapshot (a cheap
+        // reference — audio bytes stay on disk). This guarantees zero permission
+        // prompts for playback/editing for the whole session after import.
+        if (memoryBlobs) memoryBlobs.set(r.track.id, r.file);
+        if (r.handle) {
+          handleRecords.push({ id: r.track.id, handle: r.handle });
+        } else if (autoSaveBlobs) {
+          blobRecords.push({ id: r.track.id, blob: r.file });
+        }
       }
       if (r.lyricsRecord) lyricsRecords.push(r.lyricsRecord);
     }
@@ -1205,6 +1423,21 @@ export async function resolveTrackBlob(trackId, memoryBlobs) {
 
   const track = await db.getTrack(trackId).catch(() => null);
   const handle = await db.getHandle(trackId).catch(() => null);
+
+  // 0. Native Android SAF bridge — stream directly via persistent content:// grant
+  if (track?.safUri && hasNativeSafBridge()) {
+    try {
+      const file = await fetchSafFile({
+        uri: track.safUri,
+        name: track.fileName || track.title || "audio",
+      });
+      rememberHandleBlob(trackId, file);
+      memoryBlobs?.set(trackId, file);
+      return file;
+    } catch {
+      /* revoked or moved — fall through to cached blob / other sources */
+    }
+  }
 
   // 1. Direct file handle — only if already granted (never prompt per file here)
   if (handle) {

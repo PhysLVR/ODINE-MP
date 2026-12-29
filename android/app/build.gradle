@@ -12,6 +12,7 @@ def androidxEspressoCoreVersion = rootProject.ext.androidxEspressoCoreVersion
 android {
     namespace = "com.physlvr.odine"
     compileSdk = rootProject.ext.compileSdkVersion
+    buildToolsVersion = "37.0.0"
     defaultConfig {
         applicationId "com.physlvr.odine"
         minSdkVersion rootProject.ext.minSdkVersion
