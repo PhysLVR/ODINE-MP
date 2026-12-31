@@ -1,5 +1,5 @@
 const SHELL_PREFIX = "odine-shell-";
-const CACHE_NAME = `${SHELL_PREFIX}v34`;
+const CACHE_NAME = `${SHELL_PREFIX}v37`;
 const HOSTNAME = self.location.hostname;
 const IS_LOCAL_DEV =
   HOSTNAME === "127.0.0.1" ||

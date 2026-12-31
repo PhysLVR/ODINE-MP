@@ -442,20 +442,9 @@ export function initKineticLyrics(handlers = {}) {
   }
 
   // ── Invisible Calligraphy Pen State (world-space flourish trail) ──
+  // ── Silky Analytical Calligraphic Ribbon (line-to-line only, zero laser dot) ──
   const penState = {
-    trail: [],       // { wx, wy, age, maxAge, width, isFlourish }
-    active: false,
-    mode: 'idle',    // 'idle' | 'flourish' | 'write'
-    t: 1,
-    dur: 0.54,
-    p0: { x: 0, y: 0 },
-    c1: { x: 0, y: 0 },
-    c2: { x: 0, y: 0 },
-    p3: { x: 0, y: 0 },
-    curX: 0,
-    curY: 0,
-    prevX: 0,
-    prevY: 0,
+    flourishes: [],  // { p0, c1, c2, p3, age, drawDur, fadeDur }
   };
 
   function getWordAnchorWorld(bIdx, wIdx, edge = 'center') {
@@ -465,11 +454,11 @@ export function initKineticLyrics(handlers = {}) {
     const safeIdx = Math.max(0, Math.min(refs.length - 1, wIdx));
     const wr = refs[safeIdx];
     const isRtl = Boolean(blocks[bIdx]?.isRtl);
-    const halfW = (wr.el?.offsetWidth || 44) * 0.44;
+    const halfW = (wr.el?.offsetWidth || 44) * 0.42;
     let xOff = 0;
     if (edge === 'start') xOff = isRtl ? halfW : -halfW;
     else if (edge === 'end') xOff = isRtl ? -halfW : halfW;
-    const yOff = (wr.el?.offsetHeight || 28) * 0.16; // baseline kiss
+    const yOff = (wr.el?.offsetHeight || 28) * 0.06;
     const rad = (bm.rot * Math.PI) / 180;
     const lx = wr.cx + xOff;
     const ly = wr.cy + yOff;
@@ -501,66 +490,73 @@ export function initKineticLyrics(handlers = {}) {
     const isRtl = Boolean(blocks[fromB]?.isRtl);
     const outDir = isRtl ? -1 : 1;
     const dist = Math.hypot(p3.x - p0.x, p3.y - p0.y);
-    const swing = Math.max(95, Math.min(260, dist * 0.48));
+    const swing = Math.max(85, Math.min(220, dist * 0.44));
     const loopSign = (toB % 2 === 0 ? 1 : -1);
 
-    // Expressive calligraphic S-loop lifting off the last letter and sweeping to the next line
-    const c1 = {
-      x: p0.x + outDir * swing * 0.85,
-      y: p0.y + loopSign * swing * 0.36,
-    };
-    const c2 = {
-      x: p3.x - outDir * swing * 0.72,
-      y: p3.y - loopSign * swing * 0.42,
-    };
-
-    penState.mode = 'flourish';
-    penState.active = true;
-    penState.t = 0;
-    penState.dur = Math.max(0.42, Math.min(0.72, dist / 680));
-    penState.p0 = p0;
-    penState.c1 = c1;
-    penState.c2 = c2;
-    penState.p3 = p3;
-    penState.curX = p0.x;
-    penState.curY = p0.y;
-    penState.prevX = p0.x;
-    penState.prevY = p0.y;
-    inkState.flowSurge = Math.min(1.6, inkState.flowSurge + 0.65);
+    penState.flourishes.push({
+      p0,
+      c1: { x: p0.x + outDir * swing * 0.9, y: p0.y + loopSign * swing * 0.3 },
+      c2: { x: p3.x - outDir * swing * 0.85, y: p3.y - loopSign * swing * 0.34 },
+      p3,
+      age: 0,
+      drawDur: Math.max(0.36, Math.min(0.64, dist / 740)),
+      fadeDur: 1.5,
+      kind: 'block',
+    });
+    if (penState.flourishes.length > 10) penState.flourishes.shift();
+    inkState.flowSurge = Math.min(1.4, inkState.flowSurge + 0.45);
   }
 
-  function movePenToWord(bIdx, wIdx, durSec = 0.34) {
-    if (prefs.style !== 'ink') return;
-    const startPt = getWordAnchorWorld(bIdx, wIdx, 'start');
-    const endPt = getWordAnchorWorld(bIdx, wIdx, 'end');
-    if (!startPt || !endPt) return;
+  function movePenToWord(bIdx, wIdx) {
+    // Delicate calligraphic thread weaving between adjacent words & wrapping smoothly across rows
+    if (prefs.style !== 'ink' || wIdx <= 0) return;
+    const refs = wordElsByBlock[bIdx];
+    if (!refs || !refs[wIdx - 1] || !refs[wIdx]) return;
+    const prevWr = refs[wIdx - 1];
+    const currWr = refs[wIdx];
+    const p0 = getWordAnchorWorld(bIdx, wIdx - 1, 'end');
+    const p3 = getWordAnchorWorld(bIdx, wIdx, 'start');
+    if (!p0 || !p3) return;
 
     const isRtl = Boolean(blocks[bIdx]?.isRtl);
-    const lift = isRtl ? 14 : -14;
-    const p0 = penState.active
-      ? { x: penState.curX, y: penState.curY }
-      : startPt;
-    const midX = (p0.x + endPt.x) * 0.5;
-    const midY = (p0.y + endPt.y) * 0.5 + lift;
+    const outDir = isRtl ? -1 : 1;
+    const sameRow = Math.abs(currWr.cy - prevWr.cy) < Math.max(24, (currWr.el?.offsetHeight || 40) * 0.55);
 
-    penState.mode = 'write';
-    penState.active = true;
-    penState.t = 0;
-    penState.dur = Math.max(0.24, Math.min(0.85, durSec));
-    penState.p0 = p0;
-    penState.c1 = { x: midX, y: midY };
-    penState.c2 = { x: midX, y: endPt.y + lift * 0.4 };
-    penState.p3 = endPt;
-    penState.prevX = p0.x;
-    penState.prevY = p0.y;
-    inkState.dispScale = Math.min(7.4, 4.4 + 1.8);
+    if (sameRow) {
+      // Tiny graceful S-wave ligature connecting adjacent words (like We ~ need ~ someone)
+      const gap = Math.max(14, Math.hypot(p3.x - p0.x, p3.y - p0.y));
+      const amp = Math.min(22, gap * 0.42);
+      const sign = wIdx % 2 === 0 ? -1 : 1;
+      penState.flourishes.push({
+        p0,
+        c1: { x: p0.x + (p3.x - p0.x) * 0.3, y: p0.y + sign * amp },
+        c2: { x: p0.x + (p3.x - p0.x) * 0.7, y: p3.y - sign * amp },
+        p3,
+        age: 0,
+        drawDur: 0.28,
+        fadeDur: 1.65,
+        kind: 'word',
+      });
+    } else {
+      // Long sweeping horizontal S-curve wrapping from the end of row 1 around to the start of row 2
+      const dy = p3.y - p0.y;
+      const sideReach = Math.max(70, Math.abs(p0.x - p3.x) * 0.34);
+      penState.flourishes.push({
+        p0,
+        c1: { x: p0.x + outDir * sideReach, y: p0.y + dy * 0.25 },
+        c2: { x: p3.x - outDir * sideReach, y: p3.y - dy * 0.35 },
+        p3,
+        age: 0,
+        drawDur: 0.42,
+        fadeDur: 1.85,
+        kind: 'row',
+      });
+    }
+    if (penState.flourishes.length > 10) penState.flourishes.shift();
   }
 
   function resetPenTrail() {
-    penState.trail.length = 0;
-    penState.active = false;
-    penState.mode = 'idle';
-    penState.t = 1;
+    penState.flourishes.length = 0;
   }
 
   function renderInkCanvas(dt, camView) {
@@ -570,7 +566,6 @@ export function initKineticLyrics(handlers = {}) {
     const { w, h, dpr } = inkState;
     if (!w || !h) return;
 
-    // Continuous slow breathing for ambient AMOLED depth
     inkState.flowSurge *= Math.exp(-1.5 * dt);
     inkState.flowTime += dt * (1 + inkState.flowSurge * 0.55);
     const ft = inkState.flowTime;
@@ -581,97 +576,22 @@ export function initKineticLyrics(handlers = {}) {
 
     const pal = getInkPalette();
 
-    // 1. Subtle deep volumetric sumi-e ink clouds breathing behind matte black cardstock
-    for (let i = 0; i < inkState.plumes.length; i++) {
+    // 1. Lightweight deep volumetric sumi-e plumes (pure AMOLED depth)
+    for (let i = 0; i < inkState.plumes.length; i += 2) {
       const p = inkState.plumes[i];
       const px = w * (p.cx + Math.sin(ft * p.fx + p.ph) * p.sx);
       const py = h * (p.cy + Math.cos(ft * p.fy + p.ph * 0.8) * p.sy);
-      const rx = w * p.rx * (0.92 + 0.12 * Math.sin(ft * 0.16 + p.ph));
-      const ry = h * p.ry * (0.92 + 0.12 * Math.cos(ft * 0.14 + p.ph));
+      const rx = w * p.rx;
       const rgb = pal[p.tone] || pal.shadow;
-
-      inkCtx.save();
-      inkCtx.translate(px, py);
-      inkCtx.rotate(Math.sin(ft * 0.08 + p.ph) * 0.3);
-      inkCtx.scale(1, ry / Math.max(1, rx));
-      const grad = inkCtx.createRadialGradient(0, 0, 0, 0, 0, rx);
-      grad.addColorStop(0, `rgba(${rgb}, ${p.alpha})`);
-      grad.addColorStop(0.55, `rgba(${rgb}, ${(p.alpha * 0.32).toFixed(3)})`);
+      const grad = inkCtx.createRadialGradient(px, py, 0, px, py, rx * 0.72);
+      grad.addColorStop(0, `rgba(${rgb}, ${(p.alpha * 0.75).toFixed(3)})`);
       grad.addColorStop(1, `rgba(${rgb}, 0)`);
       inkCtx.fillStyle = grad;
-      inkCtx.beginPath();
-      inkCtx.arc(0, 0, rx, 0, Math.PI * 2);
-      inkCtx.fill();
-      inkCtx.restore();
+      inkCtx.fillRect(0, 0, w, h);
     }
 
-    // 2. Very faint continuous silk-ink currents across the viewport
-    const segs = 36;
-    for (let r = 0; r < inkState.ribbons.length; r++) {
-      const rib = inkState.ribbons[r];
-      const rgb = pal[rib.tone] || pal.mist;
-      const pts = [];
-      for (let s = 0; s <= segs; s++) {
-        const u = s / segs;
-        const x = -w * 0.08 + u * (w * 1.16);
-        const wave =
-          Math.sin(u * Math.PI * rib.freq1 + ft * rib.speed + rib.ph) * h * rib.amp1 +
-          Math.cos(u * Math.PI * rib.freq2 - ft * rib.speed * 0.72 + rib.ph * 1.4) * h * rib.amp2;
-        pts.push({ x, y: h * rib.yBase + wave });
-      }
-      inkCtx.beginPath();
-      inkCtx.moveTo(pts[0].x, pts[0].y);
-      for (let s = 1; s < pts.length; s++) {
-        const prev = pts[s - 1];
-        const curr = pts[s];
-        inkCtx.quadraticCurveTo(prev.x, prev.y, (prev.x + curr.x) * 0.5, (prev.y + curr.y) * 0.5);
-      }
-      inkCtx.strokeStyle = `rgba(${rgb}, ${rib.alpha})`;
-      inkCtx.lineWidth = rib.width;
-      inkCtx.lineCap = 'round';
-      inkCtx.lineJoin = 'round';
-      inkCtx.stroke();
-    }
-
-    // 3. Advance invisible calligraphy pen & sample world-space tapered ink trail
-    if (penState.active && penState.t < 1) {
-      penState.prevX = penState.curX;
-      penState.prevY = penState.curY;
-      penState.t = Math.min(1, penState.t + dt / Math.max(0.08, penState.dur));
-      // Smooth calligraphic ease-in-out
-      const t = penState.t;
-      const eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
-      const pos = cubicBezier(penState.p0, penState.c1, penState.c2, penState.p3, eased);
-      penState.curX = pos.x;
-      penState.curY = pos.y;
-
-      const stepDist = Math.hypot(pos.x - penState.prevX, pos.y - penState.prevY);
-      const speedFactor = Math.min(1, stepDist / 46);
-      const isFlourish = penState.mode === 'flourish';
-      const nibWidth = isFlourish
-        ? (4.8 - speedFactor * 2.8) * Math.sin(Math.min(1, Math.max(0.08, t)) * Math.PI)
-        : (2.8 - speedFactor * 1.1);
-
-      penState.trail.push({
-        wx: pos.x,
-        wy: pos.y,
-        age: 0,
-        maxAge: isFlourish ? 1.55 : 0.95,
-        width: Math.max(0.9, nibWidth),
-        isFlourish,
-      });
-      if (penState.trail.length > 96) penState.trail.shift();
-    }
-
-    // Age & prune trail points
-    for (let i = penState.trail.length - 1; i >= 0; i--) {
-      const pt = penState.trail[i];
-      pt.age += dt;
-      if (pt.age >= pt.maxAge) penState.trail.splice(i, 1);
-    }
-
-    // Project world-space ink ribbon directly onto screen using exact active camera matrix
-    if (camView && penState.trail.length > 1) {
+    // 2. Crisp, silky analytical calligraphic thread connecting words, rows & stanzas
+    if (camView && penState.flourishes.length) {
       const rad = (camView.rot * Math.PI) / 180;
       const cosR = Math.cos(rad);
       const sinR = Math.sin(rad);
@@ -684,61 +604,52 @@ export function initKineticLyrics(handlers = {}) {
         };
       };
 
-      const pts = penState.trail;
-      for (let i = 1; i < pts.length; i++) {
-        const a = pts[i - 1];
-        const b = pts[i];
-        const life = Math.max(0, 1 - b.age / b.maxAge);
-        const sa = project(a.wx, a.wy);
-        const sb = project(b.wx, b.wy);
-        const segLen = Math.hypot(sb.x - sa.x, sb.y - sa.y);
-        if (segLen > w * 0.45) continue; // guard against seek jump
+      const steps = 28;
+      for (let f = penState.flourishes.length - 1; f >= 0; f--) {
+        const fl = penState.flourishes[f];
+        fl.age += dt;
+        const total = fl.drawDur + fl.fadeDur;
+        if (fl.age >= total) {
+          penState.flourishes.splice(f, 1);
+          continue;
+        }
+        const headP = Math.min(1, fl.age / fl.drawDur);
+        const headE = 1 - Math.pow(1 - headP, 3);
+        const tailP = fl.age > fl.drawDur * 0.55
+          ? Math.min(1, (fl.age - fl.drawDur * 0.55) / (fl.fadeDur + fl.drawDur * 0.45))
+          : 0;
+        const tailE = tailP * tailP * (3 - 2 * tailP);
+        if (headE - tailE < 0.015) continue;
 
-        const alpha = (b.isFlourish ? 0.68 : 0.36) * Math.pow(life, 1.35);
-        const strokeW = b.width * camView.scale * (0.35 + 0.65 * life);
-        const rgb = b.isFlourish && life > 0.55 ? pal.ink : (b.isFlourish ? pal.seal : pal.mist);
+        const pts = [];
+        for (let s = 0; s <= steps; s++) {
+          const u = tailE + (headE - tailE) * (s / steps);
+          const wp = cubicBezier(fl.p0, fl.c1, fl.c2, fl.p3, u);
+          pts.push(project(wp.x, wp.y));
+        }
 
-        // Soft feathered wet-ink outer wash
+        const isWord = fl.kind === 'word';
+        const isRow = fl.kind === 'row';
+        const fade = 1 - tailE;
+        const alpha = (isWord ? 0.52 : isRow ? 0.62 : 0.56) * fade;
+        const lineW = Math.max(0.9, (isWord ? 1.4 : isRow ? 1.75 : 1.9) * camView.scale);
+
         inkCtx.beginPath();
-        inkCtx.moveTo(sa.x, sa.y);
-        inkCtx.lineTo(sb.x, sb.y);
-        inkCtx.strokeStyle = `rgba(${rgb}, ${(alpha * 0.32).toFixed(3)})`;
-        inkCtx.lineWidth = Math.max(1.2, strokeW * 2.4);
+        inkCtx.moveTo(pts[0].x, pts[0].y);
+        for (let s = 1; s < pts.length; s++) {
+          const prev = pts[s - 1];
+          const curr = pts[s];
+          inkCtx.quadraticCurveTo(prev.x, prev.y, (prev.x + curr.x) * 0.5, (prev.y + curr.y) * 0.5);
+        }
+        inkCtx.strokeStyle = `rgba(${isWord ? pal.ink : pal.seal}, ${alpha.toFixed(3)})`;
+        inkCtx.lineWidth = lineW;
         inkCtx.lineCap = 'round';
+        inkCtx.lineJoin = 'round';
         inkCtx.stroke();
-
-        // Crisp core ink nib stroke
-        inkCtx.beginPath();
-        inkCtx.moveTo(sa.x, sa.y);
-        inkCtx.lineTo(sb.x, sb.y);
-        inkCtx.strokeStyle = `rgba(${b.isFlourish ? pal.ink : pal.mist}, ${(alpha * 0.92).toFixed(3)})`;
-        inkCtx.lineWidth = Math.max(0.7, strokeW);
-        inkCtx.lineCap = 'round';
-        inkCtx.stroke();
-      }
-
-      // Delicate luminous wet-ink tip glint only while the invisible pen is moving
-      if (penState.active && penState.t < 0.98) {
-        const tip = project(penState.curX, penState.curY);
-        const tipR = Math.max(3, 5.5 * camView.scale);
-        const grad = inkCtx.createRadialGradient(tip.x, tip.y, 0, tip.x, tip.y, tipR * 2.6);
-        grad.addColorStop(0, `rgba(${pal.ink}, 0.85)`);
-        grad.addColorStop(0.35, `rgba(${pal.seal}, 0.38)`);
-        grad.addColorStop(1, `rgba(${pal.ink}, 0)`);
-        inkCtx.fillStyle = grad;
-        inkCtx.beginPath();
-        inkCtx.arc(tip.x, tip.y, tipR * 2.6, 0, Math.PI * 2);
-        inkCtx.fill();
       }
     }
 
     inkCtx.restore();
-
-    // Gently settle live SVG ink-bleed displacement like wet ink drying on matte black cardstock
-    inkState.dispScale += (2.3 - inkState.dispScale) * (1 - Math.exp(-3.0 * dt));
-    if (inkDispEl) {
-      inkDispEl.setAttribute('scale', inkState.dispScale.toFixed(2));
-    }
   }
 
   function syncLabels() {
