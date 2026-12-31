@@ -21,7 +21,7 @@ import { computeMusicalGaps, isBlankLyricLine } from '../lyrics/controller.js';
 
 const PREFS_KEY = 'odine_tm_prefs';
 const RTL_RE = /[\u0591-\u07FF\uFB1D-\uFDFD\uFE70-\uFEFC]/;
-const STYLES = ['kinetic', 'cinema', 'glitch', 'wave', 'poster'];
+const STYLES = ['kinetic', 'cinema', 'glitch', 'ink', 'poster'];
 const THEMES = ['ambient', 'noir', 'gold', 'neon'];
 
 /* Deterministic seeded PRNG (Mulberry32) */
@@ -41,8 +41,9 @@ function hashString(str) {
 function loadPrefs() {
   try {
     const raw = JSON.parse(localStorage.getItem(PREFS_KEY) || '{}');
+    const migratedStyle = raw.style === 'wave' ? 'ink' : raw.style;
     return {
-      style: STYLES.includes(raw.style) ? raw.style : 'kinetic',
+      style: STYLES.includes(migratedStyle) ? migratedStyle : 'kinetic',
       theme: THEMES.includes(raw.theme) ? raw.theme : 'ambient',
       turns: typeof raw.turns === 'boolean' ? raw.turns : true,
     };
@@ -224,6 +225,24 @@ export function initKineticLyrics(handlers = {}) {
   overlay.dataset.tmTheme = prefs.theme;
 
   overlay.innerHTML = `
+    <svg class="tm-ink-defs" aria-hidden="true" width="0" height="0">
+      <defs>
+        <filter id="tm-ink-bleed-active" x="-25%" y="-35%" width="150%" height="170%" color-interpolation-filters="sRGB">
+          <feTurbulence id="tm-ink-turb-active" type="fractalNoise" baseFrequency="0.032 0.052" numOctaves="3" seed="7" result="noise"/>
+          <feDisplacementMap id="tm-ink-disp-active" in="SourceGraphic" in2="noise" scale="5.8" xChannelSelector="R" yChannelSelector="G" result="disp"/>
+          <feGaussianBlur in="disp" stdDeviation="0.55" result="blur"/>
+          <feMerge>
+            <feMergeNode in="blur"/>
+            <feMergeNode in="disp"/>
+          </feMerge>
+        </filter>
+        <filter id="tm-ink-bleed-soft" x="-15%" y="-25%" width="130%" height="150%" color-interpolation-filters="sRGB">
+          <feTurbulence type="fractalNoise" baseFrequency="0.042 0.064" numOctaves="2" seed="19" result="noise"/>
+          <feDisplacementMap in="SourceGraphic" in2="noise" scale="2.4" xChannelSelector="R" yChannelSelector="G"/>
+        </filter>
+      </defs>
+    </svg>
+
     <div class="tm-bg" aria-hidden="true">
       <div class="tm-bg-art" id="tm-bg-art"></div>
       <div class="tm-bg-glow"></div>
@@ -231,6 +250,7 @@ export function initKineticLyrics(handlers = {}) {
     </div>
 
     <div class="tm-stage" id="tm-stage">
+      <canvas class="tm-ink-canvas" id="tm-ink-canvas" aria-hidden="true"></canvas>
       <div class="tm-camera" id="tm-camera">
         <div class="tm-world" id="tm-world"></div>
       </div>
@@ -303,7 +323,7 @@ export function initKineticLyrics(handlers = {}) {
           <button class="tm-pill" type="button" data-tm-style-btn="kinetic">Kinetic</button>
           <button class="tm-pill" type="button" data-tm-style-btn="cinema">Cinema</button>
           <button class="tm-pill" type="button" data-tm-style-btn="glitch">Glitch</button>
-          <button class="tm-pill" type="button" data-tm-style-btn="wave">Wave</button>
+          <button class="tm-pill" type="button" data-tm-style-btn="ink">Ink</button>
           <button class="tm-pill" type="button" data-tm-style-btn="poster">Poster</button>
         </div>
 
@@ -321,6 +341,9 @@ export function initKineticLyrics(handlers = {}) {
 
   // Refs
   const stageEl = overlay.querySelector('#tm-stage');
+  const inkCanvasEl = overlay.querySelector('#tm-ink-canvas');
+  const inkCtx = inkCanvasEl ? inkCanvasEl.getContext('2d') : null;
+  const inkDispEl = overlay.querySelector('#tm-ink-disp-active');
   const cameraEl = overlay.querySelector('#tm-camera');
   const worldEl = overlay.querySelector('#tm-world');
   const bgArtEl = overlay.querySelector('#tm-bg-art');
@@ -339,13 +362,392 @@ export function initKineticLyrics(handlers = {}) {
   const playIconEl = overlay.querySelector('#tm-play-icon');
   const turnsBtn = overlay.querySelector('#tm-btn-turns');
 
+  // ── Continuous Fluid Sumi-e Ink Atmosphere Engine (AMOLED Depth) ──
+  const inkState = {
+    plumes: [],
+    ribbons: [],
+    blooms: [],
+    flowTime: 0,
+    flowSurge: 0,
+    dispScale: 2.3,
+    w: 0,
+    h: 0,
+    dpr: 1,
+  };
+
+  function getInkPalette() {
+    const theme = prefs.theme;
+    if (theme === 'gold') {
+      return {
+        ink: '245, 208, 138',
+        seal: '200, 62, 43',
+        mist: '243, 196, 107',
+        shadow: '48, 34, 16',
+      };
+    }
+    if (theme === 'neon') {
+      return {
+        ink: '230, 250, 255',
+        seal: '255, 45, 85',
+        mist: '56, 232, 255',
+        shadow: '16, 36, 56',
+      };
+    }
+    if (theme === 'noir') {
+      return {
+        ink: '247, 240, 226',
+        seal: '214, 54, 44',
+        mist: '214, 196, 166',
+        shadow: '38, 32, 26',
+      };
+    }
+    return {
+      ink: '246, 240, 228',
+      seal: '201, 54, 43',
+      mist: '198, 186, 168',
+      shadow: '36, 32, 30',
+    };
+  }
+
+  function resizeInkCanvas() {
+    if (!inkCanvasEl || !stageEl) return;
+    const w = stageEl.clientWidth || window.innerWidth;
+    const h = stageEl.clientHeight || window.innerHeight;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    if (inkState.w === w && inkState.h === h && inkState.dpr === dpr) return;
+    inkState.w = w;
+    inkState.h = h;
+    inkState.dpr = dpr;
+    inkCanvasEl.width = Math.round(w * dpr);
+    inkCanvasEl.height = Math.round(h * dpr);
+
+    // Initialize long-lived volumetric ink clouds drifting in layered depth
+    if (!inkState.plumes.length) {
+      inkState.plumes = [
+        { cx: 0.24, cy: 0.34, rx: 0.44, ry: 0.28, sx: 0.08, sy: 0.06, fx: 0.09, fy: 0.07, ph: 0.4, tone: 'shadow', alpha: 0.3 },
+        { cx: 0.76, cy: 0.66, rx: 0.46, ry: 0.3, sx: 0.09, sy: 0.07, fx: 0.08, fy: 0.1, ph: 2.1, tone: 'shadow', alpha: 0.28 },
+        { cx: 0.5, cy: 0.5, rx: 0.36, ry: 0.24, sx: 0.1, sy: 0.07, fx: 0.11, fy: 0.08, ph: 3.7, tone: 'seal', alpha: 0.065 },
+        { cx: 0.38, cy: 0.6, rx: 0.36, ry: 0.2, sx: 0.09, sy: 0.07, fx: 0.07, fy: 0.1, ph: 5.0, tone: 'mist', alpha: 0.045 },
+      ];
+    }
+
+    // Initialize 3 faint continuous silk-ink currents for velvet AMOLED depth
+    if (!inkState.ribbons.length) {
+      inkState.ribbons = [
+        { yBase: 0.36, amp1: 0.1, amp2: 0.04, freq1: 1.5, freq2: 3.1, speed: 0.18, width: 42, alpha: 0.032, tone: 'mist', ph: 0.0 },
+        { yBase: 0.6, amp1: 0.11, amp2: 0.045, freq1: 1.2, freq2: 2.6, speed: -0.15, width: 58, alpha: 0.03, tone: 'shadow', ph: 2.2 },
+        { yBase: 0.48, amp1: 0.08, amp2: 0.032, freq1: 1.9, freq2: 3.8, speed: 0.22, width: 20, alpha: 0.042, tone: 'seal', ph: 4.1 },
+      ];
+    }
+  }
+
+  // ── Invisible Calligraphy Pen State (world-space flourish trail) ──
+  const penState = {
+    trail: [],       // { wx, wy, age, maxAge, width, isFlourish }
+    active: false,
+    mode: 'idle',    // 'idle' | 'flourish' | 'write'
+    t: 1,
+    dur: 0.54,
+    p0: { x: 0, y: 0 },
+    c1: { x: 0, y: 0 },
+    c2: { x: 0, y: 0 },
+    p3: { x: 0, y: 0 },
+    curX: 0,
+    curY: 0,
+    prevX: 0,
+    prevY: 0,
+  };
+
+  function getWordAnchorWorld(bIdx, wIdx, edge = 'center') {
+    const bm = blockMeta[bIdx];
+    const refs = wordElsByBlock[bIdx];
+    if (!bm || !refs || !refs.length) return null;
+    const safeIdx = Math.max(0, Math.min(refs.length - 1, wIdx));
+    const wr = refs[safeIdx];
+    const isRtl = Boolean(blocks[bIdx]?.isRtl);
+    const halfW = (wr.el?.offsetWidth || 44) * 0.44;
+    let xOff = 0;
+    if (edge === 'start') xOff = isRtl ? halfW : -halfW;
+    else if (edge === 'end') xOff = isRtl ? -halfW : halfW;
+    const yOff = (wr.el?.offsetHeight || 28) * 0.16; // baseline kiss
+    const rad = (bm.rot * Math.PI) / 180;
+    const lx = wr.cx + xOff;
+    const ly = wr.cy + yOff;
+    return {
+      x: bm.x + lx * Math.cos(rad) - ly * Math.sin(rad),
+      y: bm.y + lx * Math.sin(rad) + ly * Math.cos(rad),
+    };
+  }
+
+  function cubicBezier(p0, c1, c2, p3, t) {
+    const u = 1 - t;
+    const uu = u * u;
+    const tt = t * t;
+    return {
+      x: uu * u * p0.x + 3 * uu * t * c1.x + 3 * u * tt * c2.x + tt * t * p3.x,
+      y: uu * u * p0.y + 3 * uu * t * c1.y + 3 * u * tt * c2.y + tt * t * p3.y,
+    };
+  }
+
+  function startPenFlourish(fromB, toB) {
+    if (prefs.style !== 'ink') return;
+    const fromRefs = wordElsByBlock[fromB];
+    const toRefs = wordElsByBlock[toB];
+    if (!fromRefs?.length || !toRefs?.length) return;
+    const p0 = getWordAnchorWorld(fromB, fromRefs.length - 1, 'end');
+    const p3 = getWordAnchorWorld(toB, 0, 'start');
+    if (!p0 || !p3) return;
+
+    const isRtl = Boolean(blocks[fromB]?.isRtl);
+    const outDir = isRtl ? -1 : 1;
+    const dist = Math.hypot(p3.x - p0.x, p3.y - p0.y);
+    const swing = Math.max(95, Math.min(260, dist * 0.48));
+    const loopSign = (toB % 2 === 0 ? 1 : -1);
+
+    // Expressive calligraphic S-loop lifting off the last letter and sweeping to the next line
+    const c1 = {
+      x: p0.x + outDir * swing * 0.85,
+      y: p0.y + loopSign * swing * 0.36,
+    };
+    const c2 = {
+      x: p3.x - outDir * swing * 0.72,
+      y: p3.y - loopSign * swing * 0.42,
+    };
+
+    penState.mode = 'flourish';
+    penState.active = true;
+    penState.t = 0;
+    penState.dur = Math.max(0.42, Math.min(0.72, dist / 680));
+    penState.p0 = p0;
+    penState.c1 = c1;
+    penState.c2 = c2;
+    penState.p3 = p3;
+    penState.curX = p0.x;
+    penState.curY = p0.y;
+    penState.prevX = p0.x;
+    penState.prevY = p0.y;
+    inkState.flowSurge = Math.min(1.6, inkState.flowSurge + 0.65);
+  }
+
+  function movePenToWord(bIdx, wIdx, durSec = 0.34) {
+    if (prefs.style !== 'ink') return;
+    const startPt = getWordAnchorWorld(bIdx, wIdx, 'start');
+    const endPt = getWordAnchorWorld(bIdx, wIdx, 'end');
+    if (!startPt || !endPt) return;
+
+    const isRtl = Boolean(blocks[bIdx]?.isRtl);
+    const lift = isRtl ? 14 : -14;
+    const p0 = penState.active
+      ? { x: penState.curX, y: penState.curY }
+      : startPt;
+    const midX = (p0.x + endPt.x) * 0.5;
+    const midY = (p0.y + endPt.y) * 0.5 + lift;
+
+    penState.mode = 'write';
+    penState.active = true;
+    penState.t = 0;
+    penState.dur = Math.max(0.24, Math.min(0.85, durSec));
+    penState.p0 = p0;
+    penState.c1 = { x: midX, y: midY };
+    penState.c2 = { x: midX, y: endPt.y + lift * 0.4 };
+    penState.p3 = endPt;
+    penState.prevX = p0.x;
+    penState.prevY = p0.y;
+    inkState.dispScale = Math.min(7.4, 4.4 + 1.8);
+  }
+
+  function resetPenTrail() {
+    penState.trail.length = 0;
+    penState.active = false;
+    penState.mode = 'idle';
+    penState.t = 1;
+  }
+
+  function renderInkCanvas(dt, camView) {
+    if (!inkCtx || !inkCanvasEl) return;
+    if (prefs.style !== 'ink') return;
+    resizeInkCanvas();
+    const { w, h, dpr } = inkState;
+    if (!w || !h) return;
+
+    // Continuous slow breathing for ambient AMOLED depth
+    inkState.flowSurge *= Math.exp(-1.5 * dt);
+    inkState.flowTime += dt * (1 + inkState.flowSurge * 0.55);
+    const ft = inkState.flowTime;
+
+    inkCtx.save();
+    inkCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    inkCtx.clearRect(0, 0, w, h);
+
+    const pal = getInkPalette();
+
+    // 1. Subtle deep volumetric sumi-e ink clouds breathing behind matte black cardstock
+    for (let i = 0; i < inkState.plumes.length; i++) {
+      const p = inkState.plumes[i];
+      const px = w * (p.cx + Math.sin(ft * p.fx + p.ph) * p.sx);
+      const py = h * (p.cy + Math.cos(ft * p.fy + p.ph * 0.8) * p.sy);
+      const rx = w * p.rx * (0.92 + 0.12 * Math.sin(ft * 0.16 + p.ph));
+      const ry = h * p.ry * (0.92 + 0.12 * Math.cos(ft * 0.14 + p.ph));
+      const rgb = pal[p.tone] || pal.shadow;
+
+      inkCtx.save();
+      inkCtx.translate(px, py);
+      inkCtx.rotate(Math.sin(ft * 0.08 + p.ph) * 0.3);
+      inkCtx.scale(1, ry / Math.max(1, rx));
+      const grad = inkCtx.createRadialGradient(0, 0, 0, 0, 0, rx);
+      grad.addColorStop(0, `rgba(${rgb}, ${p.alpha})`);
+      grad.addColorStop(0.55, `rgba(${rgb}, ${(p.alpha * 0.32).toFixed(3)})`);
+      grad.addColorStop(1, `rgba(${rgb}, 0)`);
+      inkCtx.fillStyle = grad;
+      inkCtx.beginPath();
+      inkCtx.arc(0, 0, rx, 0, Math.PI * 2);
+      inkCtx.fill();
+      inkCtx.restore();
+    }
+
+    // 2. Very faint continuous silk-ink currents across the viewport
+    const segs = 36;
+    for (let r = 0; r < inkState.ribbons.length; r++) {
+      const rib = inkState.ribbons[r];
+      const rgb = pal[rib.tone] || pal.mist;
+      const pts = [];
+      for (let s = 0; s <= segs; s++) {
+        const u = s / segs;
+        const x = -w * 0.08 + u * (w * 1.16);
+        const wave =
+          Math.sin(u * Math.PI * rib.freq1 + ft * rib.speed + rib.ph) * h * rib.amp1 +
+          Math.cos(u * Math.PI * rib.freq2 - ft * rib.speed * 0.72 + rib.ph * 1.4) * h * rib.amp2;
+        pts.push({ x, y: h * rib.yBase + wave });
+      }
+      inkCtx.beginPath();
+      inkCtx.moveTo(pts[0].x, pts[0].y);
+      for (let s = 1; s < pts.length; s++) {
+        const prev = pts[s - 1];
+        const curr = pts[s];
+        inkCtx.quadraticCurveTo(prev.x, prev.y, (prev.x + curr.x) * 0.5, (prev.y + curr.y) * 0.5);
+      }
+      inkCtx.strokeStyle = `rgba(${rgb}, ${rib.alpha})`;
+      inkCtx.lineWidth = rib.width;
+      inkCtx.lineCap = 'round';
+      inkCtx.lineJoin = 'round';
+      inkCtx.stroke();
+    }
+
+    // 3. Advance invisible calligraphy pen & sample world-space tapered ink trail
+    if (penState.active && penState.t < 1) {
+      penState.prevX = penState.curX;
+      penState.prevY = penState.curY;
+      penState.t = Math.min(1, penState.t + dt / Math.max(0.08, penState.dur));
+      // Smooth calligraphic ease-in-out
+      const t = penState.t;
+      const eased = t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+      const pos = cubicBezier(penState.p0, penState.c1, penState.c2, penState.p3, eased);
+      penState.curX = pos.x;
+      penState.curY = pos.y;
+
+      const stepDist = Math.hypot(pos.x - penState.prevX, pos.y - penState.prevY);
+      const speedFactor = Math.min(1, stepDist / 46);
+      const isFlourish = penState.mode === 'flourish';
+      const nibWidth = isFlourish
+        ? (4.8 - speedFactor * 2.8) * Math.sin(Math.min(1, Math.max(0.08, t)) * Math.PI)
+        : (2.8 - speedFactor * 1.1);
+
+      penState.trail.push({
+        wx: pos.x,
+        wy: pos.y,
+        age: 0,
+        maxAge: isFlourish ? 1.55 : 0.95,
+        width: Math.max(0.9, nibWidth),
+        isFlourish,
+      });
+      if (penState.trail.length > 96) penState.trail.shift();
+    }
+
+    // Age & prune trail points
+    for (let i = penState.trail.length - 1; i >= 0; i--) {
+      const pt = penState.trail[i];
+      pt.age += dt;
+      if (pt.age >= pt.maxAge) penState.trail.splice(i, 1);
+    }
+
+    // Project world-space ink ribbon directly onto screen using exact active camera matrix
+    if (camView && penState.trail.length > 1) {
+      const rad = (camView.rot * Math.PI) / 180;
+      const cosR = Math.cos(rad);
+      const sinR = Math.sin(rad);
+      const project = (wx, wy) => {
+        const dx = wx - camView.x;
+        const dy = wy - camView.y;
+        return {
+          x: w * 0.5 + (dx * cosR - dy * sinR) * camView.scale,
+          y: h * 0.5 + (dx * sinR + dy * cosR) * camView.scale,
+        };
+      };
+
+      const pts = penState.trail;
+      for (let i = 1; i < pts.length; i++) {
+        const a = pts[i - 1];
+        const b = pts[i];
+        const life = Math.max(0, 1 - b.age / b.maxAge);
+        const sa = project(a.wx, a.wy);
+        const sb = project(b.wx, b.wy);
+        const segLen = Math.hypot(sb.x - sa.x, sb.y - sa.y);
+        if (segLen > w * 0.45) continue; // guard against seek jump
+
+        const alpha = (b.isFlourish ? 0.68 : 0.36) * Math.pow(life, 1.35);
+        const strokeW = b.width * camView.scale * (0.35 + 0.65 * life);
+        const rgb = b.isFlourish && life > 0.55 ? pal.ink : (b.isFlourish ? pal.seal : pal.mist);
+
+        // Soft feathered wet-ink outer wash
+        inkCtx.beginPath();
+        inkCtx.moveTo(sa.x, sa.y);
+        inkCtx.lineTo(sb.x, sb.y);
+        inkCtx.strokeStyle = `rgba(${rgb}, ${(alpha * 0.32).toFixed(3)})`;
+        inkCtx.lineWidth = Math.max(1.2, strokeW * 2.4);
+        inkCtx.lineCap = 'round';
+        inkCtx.stroke();
+
+        // Crisp core ink nib stroke
+        inkCtx.beginPath();
+        inkCtx.moveTo(sa.x, sa.y);
+        inkCtx.lineTo(sb.x, sb.y);
+        inkCtx.strokeStyle = `rgba(${b.isFlourish ? pal.ink : pal.mist}, ${(alpha * 0.92).toFixed(3)})`;
+        inkCtx.lineWidth = Math.max(0.7, strokeW);
+        inkCtx.lineCap = 'round';
+        inkCtx.stroke();
+      }
+
+      // Delicate luminous wet-ink tip glint only while the invisible pen is moving
+      if (penState.active && penState.t < 0.98) {
+        const tip = project(penState.curX, penState.curY);
+        const tipR = Math.max(3, 5.5 * camView.scale);
+        const grad = inkCtx.createRadialGradient(tip.x, tip.y, 0, tip.x, tip.y, tipR * 2.6);
+        grad.addColorStop(0, `rgba(${pal.ink}, 0.85)`);
+        grad.addColorStop(0.35, `rgba(${pal.seal}, 0.38)`);
+        grad.addColorStop(1, `rgba(${pal.ink}, 0)`);
+        inkCtx.fillStyle = grad;
+        inkCtx.beginPath();
+        inkCtx.arc(tip.x, tip.y, tipR * 2.6, 0, Math.PI * 2);
+        inkCtx.fill();
+      }
+    }
+
+    inkCtx.restore();
+
+    // Gently settle live SVG ink-bleed displacement like wet ink drying on matte black cardstock
+    inkState.dispScale += (2.3 - inkState.dispScale) * (1 - Math.exp(-3.0 * dt));
+    if (inkDispEl) {
+      inkDispEl.setAttribute('scale', inkState.dispScale.toFixed(2));
+    }
+  }
+
   function syncLabels() {
     emptyTitleEl.textContent = t('panel.noLyricsTitle');
     emptyDescEl.textContent = t('panel.noLyricsDesc');
     const isFa = (store.get('settings')?.lang || 'fa') === 'fa';
     const styleLabels = isFa
-      ? { kinetic: 'کینتیک', cinema: 'سینمایی', glitch: 'گلیچ', wave: 'موج‌دار', poster: 'پوستر' }
-      : { kinetic: 'Kinetic', cinema: 'Cinema', glitch: 'Glitch', wave: 'Wave', poster: 'Poster' };
+      ? { kinetic: 'کینتیک', cinema: 'سینمایی', glitch: 'گلیچ', ink: 'جوهر', poster: 'پوستر' }
+      : { kinetic: 'Kinetic', cinema: 'Cinema', glitch: 'Glitch', ink: 'Ink', poster: 'Poster' };
     overlay.querySelectorAll('[data-tm-style-btn]').forEach((btn) => {
       const k = btn.dataset.tmStyleBtn;
       btn.textContent = styleLabels[k] || k;
@@ -450,6 +852,8 @@ export function initKineticLyrics(handlers = {}) {
           span.dataset.time = String(w.time);
           span.dataset.bIdx = String(bIdx);
           span.dataset.wIdx = String(w.wordIdx);
+          const wordDur = Math.max(0.28, Math.min(1.65, (w.endTime || w.time + 0.55) - w.time));
+          span.style.setProperty('--tm-word-dur', `${wordDur.toFixed(2)}s`);
           rowEl.appendChild(span);
           wordRefs.push({
             el: span,
@@ -597,20 +1001,21 @@ export function initKineticLyrics(handlers = {}) {
         el.style.top = `${(curY - h / 2).toFixed(1)}px`;
         el.style.transform = `rotate(${curRot.toFixed(1)}deg)`;
       }
-    } else if (style === 'wave') {
-      // Flowing S-curve sine wave trail with gentle rhythmic tilt
+    } else if (style === 'ink') {
+      // Samurai scroll calligraphy trail: spacious vertical flow with subtle diagonal brush tilt
       for (let i = 0; i < blockEls.length; i++) {
         const { w, h } = sizes[i];
         if (i === 0) {
           curX = 0;
           curY = 0;
-          curRot = 0;
+          curRot = -1.5;
         } else {
           const prev = blockMeta[i - 1];
-          const stepY = prev.h / 2 + h / 2 + 120;
+          const side = i % 2 === 0 ? -1 : 1;
+          const stepY = prev.h / 2 + h / 2 + 165;
           curY = prev.y + stepY;
-          curX = Math.sin(i * 0.85) * 280;
-          curRot = Math.cos(i * 0.85) * 5.5;
+          curX = side * Math.min(260, 120 + rand() * 140);
+          curRot = side * (1.4 + rand() * 2.2);
         }
         blockMeta.push({ x: curX, y: curY, rot: curRot, w, h });
         const el = blockEls[i];
@@ -799,9 +1204,23 @@ export function initKineticLyrics(handlers = {}) {
           cam.shakeY = 0;
         } else if (prefs.style === 'cinema' && displayB !== lastActiveBlock) {
           cam.zoomKick = -0.12; // smooth pull-back reveal before dolly push-in
-        } else if (prefs.style === 'wave' && activeW >= 0) {
-          cam.zoomKick = 0.035;
+        } else if (prefs.style === 'ink') {
+          if (displayB !== lastActiveBlock) {
+            cam.zoomKick = -0.075; // dramatic brush pull-back before writing glide
+            if (lastActiveBlock >= 0) {
+              startPenFlourish(lastActiveBlock, displayB);
+            } else if (activeW >= 0) {
+              const wr = wordElsByBlock[displayB]?.[activeW];
+              movePenToWord(displayB, activeW, wr ? Math.max(0.28, wr.endTime - wr.time) : 0.42);
+            }
+          } else if (activeW >= 0) {
+            cam.zoomKick = Math.min(0.045, cam.zoomKick + 0.018);
+            const wr = wordElsByBlock[displayB]?.[activeW];
+            movePenToWord(displayB, activeW, wr ? Math.max(0.26, wr.endTime - wr.time) : 0.36);
+          }
         }
+      } else if (jumped && prefs.style === 'ink') {
+        resetPenTrail();
       }
 
       lastActiveBlock = displayB;
@@ -809,6 +1228,7 @@ export function initKineticLyrics(handlers = {}) {
     }
 
     // Stage camera choreography for ALL modes (kinetic kept untouched)
+    let activeCamView = null;
     if (blockMeta[displayB]) {
       const bm = blockMeta[displayB];
       const baseScale = computeTargetScale(bm, blocks[displayB].words.length);
@@ -827,7 +1247,7 @@ export function initKineticLyrics(handlers = {}) {
         const wordWeight = style === 'cinema' ? 0.48
           : style === 'glitch' ? 0.36
           : style === 'poster' ? 0.42
-          : style === 'wave' ? 0.34
+          : style === 'ink' ? 0.44
           : 0.34;
         const wx = wr.cx * wordWeight;
         const wy = wr.cy * wordWeight;
@@ -841,8 +1261,9 @@ export function initKineticLyrics(handlers = {}) {
           targetScale = baseScale * 1.07;
         } else if (style === 'poster') {
           targetScale = baseScale * (activeW % 2 === 0 ? 1.06 : 1.01);
-        } else if (style === 'wave') {
-          targetScale = baseScale * (1.03 + Math.sin(ts * 0.0018) * 0.045);
+        } else if (style === 'ink') {
+          const progress = blocks[activeB].words.length > 1 ? activeW / (blocks[activeB].words.length - 1) : 0.5;
+          targetScale = baseScale * (0.98 + progress * 0.11); // calm calligraphic push-in
         } else {
           targetScale = baseScale * 1.04;
         }
@@ -859,13 +1280,13 @@ export function initKineticLyrics(handlers = {}) {
         followRate = 5.6;
         rotRate = 5.0;
         scaleRate = 5.2;
-      } else if (style === 'wave') {
-        followRate = 3.6;
-        rotRate = 3.0;
-        scaleRate = 3.2;
-        targetX += Math.sin(ts * 0.0012) * 20;
-        targetY += Math.cos(ts * 0.00095) * 14;
-        targetRot += Math.sin(ts * 0.0008) * 2.8;
+      } else if (style === 'ink') {
+        followRate = 3.1;
+        rotRate = 2.6;
+        scaleRate = 2.5;
+        targetX += Math.sin(ts * 0.00065) * 14;
+        targetY += Math.cos(ts * 0.00052) * 9;
+        targetRot += Math.sin(ts * 0.00045) * 1.4;
       } else if (style === 'poster') {
         followRate = 5.2;
         rotRate = 4.6;
@@ -905,6 +1326,12 @@ export function initKineticLyrics(handlers = {}) {
 
       cameraEl.style.transform =
         `scale(${finalScale.toFixed(4)}) rotate(${finalRot.toFixed(2)}deg) translate3d(${(-finalX).toFixed(1)}px, ${(-finalY).toFixed(1)}px, 0px)`;
+      activeCamView = { x: finalX, y: finalY, rot: finalRot, scale: finalScale };
+    }
+
+    // Render continuous AMOLED sumi-e backdrop + world-pinned invisible calligraphy pen
+    if (prefs.style === 'ink') {
+      renderInkCanvas(dt, activeCamView);
     }
   }
 

@@ -4,7 +4,7 @@
   "short_name": "ODINE",
   "description": "Minimal, high-precision local-first music player with synced lyrics and modular Web Audio DSP.",
   "lang": "fa",
-  "dir": "rtl",
+  "dir": "ltr",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",

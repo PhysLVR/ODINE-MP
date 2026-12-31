@@ -1,7 +1,7 @@
 <!doctype html>
 <html
   lang="fa"
-  dir="rtl"
+  dir="ltr"
   data-theme="dark"
   data-accent="indigo"
   data-lyric-size="medium"
@@ -62,7 +62,7 @@
           var lang = s.lang === "fa" ? "fa" : s.lang === "en" ? "en" : "fa";
           var r = document.documentElement;
           r.lang = lang;
-          r.dir = lang === "fa" ? "rtl" : "ltr";
+          r.dir = "ltr";
           if (s.theme === "light" || s.theme === "dark")
             r.dataset.theme = s.theme;
           else if (s.theme === "system")
@@ -290,6 +290,12 @@
       href="./assets/icons/apple-touch-icon-180.png"
     />
     <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Euphoria+Script&family=Great+Vibes&display=swap"
+    />
 
     <!-- Modular Design System -->
     <link rel="stylesheet" href="./styles/tokens.css" />
@@ -2651,8 +2657,8 @@
                 >
                 <span class="select-wrap">
                   <select class="select" id="set-lang" aria-label="Language">
-                    <option value="fa">فارسی (RTL)</option>
-                    <option value="en">English (LTR)</option>
+                    <option value="fa">فارسی</option>
+                    <option value="en">English</option>
                   </select>
                   <svg class="icon" aria-hidden="true">
                     <use href="#i-chev-down" />

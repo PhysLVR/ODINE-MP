@@ -9,7 +9,7 @@ import { toLocaleDigits } from '../core/utils.js';
  * and registering it in LOCALES below.
  */
 export const LOCALES = {
-  fa: { meta: { code: 'fa', name: 'فارسی', dir: 'rtl' }, dict: fa },
+  fa: { meta: { code: 'fa', name: 'فارسی', dir: 'ltr' }, dict: fa },
   en: { meta: { code: 'en', name: 'English', dir: 'ltr' }, dict: en }
 };
 
@@ -25,14 +25,14 @@ export function getLocale() {
 }
 
 export function getDir() {
-  return LOCALES[currentLocale]?.meta.dir || 'rtl';
+  return 'ltr';
 }
 
 export function setLocale(code, persianDigitsPref = true) {
   if (!LOCALES[code]) code = 'en';
   currentLocale = code;
   usePersianDigits = code === 'fa' ? persianDigitsPref : false;
-  const { dir } = LOCALES[code].meta;
+  const dir = 'ltr';
   document.documentElement.lang = code;
   document.documentElement.dir = dir;
   applyDomTranslations();

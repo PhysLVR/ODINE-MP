@@ -510,96 +510,331 @@
 }
 
 /* ════════════════════════════════════════════════════════════════
-   3) WAVE — Dreamy aesthetic / R&B / Lo-fi floating glow
-      · Flowing S-curve sine-wave world trail + buoyant camera drift
-      · Radiant beam underline + soft floating glow on active word
+   3) INK — Samurai Sumi-e Brush Calligraphy & Wet Ink Bleed
+      · Handwritten sweeping script font (Great Vibes / Euphoria Script)
+      · Procedural SVG turbulent ink-bleed edges (After Effects style)
+      · Canvas 2D dry-brush katana slashes & ink splatter particles
+      · Directional calligraphy wipe synced to exact word duration
+      · Subtle crimson hanko seal accent + warm washi-ink atmosphere
    ════════════════════════════════════════════════════════════════ */
-.tm-overlay[data-tm-style="wave"] .tm-block {
-  align-items: center;
-  text-align: center;
-  opacity: 0.16;
-  filter: blur(2px);
-  transition: opacity 0.56s ease, filter 0.52s ease;
+.tm-ink-defs {
+  position: absolute;
+  width: 0;
+  height: 0;
+  overflow: hidden;
+  pointer-events: none;
 }
 
-.tm-overlay[data-tm-style="wave"] .tm-block.is-active {
+.tm-ink-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 1;
+  opacity: 0;
+  transition: opacity 0.55s ease;
+}
+
+.tm-overlay[data-tm-style="ink"] .tm-ink-canvas {
+  opacity: 1;
+}
+
+.tm-overlay[data-tm-style="ink"] .tm-camera {
+  z-index: 2;
+}
+
+/* Sumi-e theme tokens — pure AMOLED matte black cardstock & volumetric depth */
+.tm-overlay[data-tm-style="ink"] {
+  --tm-bg: #000000;
+  --tm-ink-color: #f6f0e4;
+  --tm-ink-seal: #c9362b;
+  --tm-ink-bloom: rgba(246, 240, 228, 0.32);
+  --tm-ink-wash: radial-gradient(ellipse at 50% 48%, rgba(28, 25, 22, 0.36) 0%, rgba(5, 4, 4, 0.86) 56%, rgba(0, 0, 0, 0.99) 100%);
+  --tm-art-opacity: 0.04;
+  --tm-art-saturate: 0.15;
+}
+
+.tm-overlay[data-tm-style="ink"][data-tm-theme="noir"] {
+  --tm-bg: #000000;
+  --tm-ink-color: #f7f0e2;
+  --tm-ink-seal: #d6362c;
+  --tm-ink-bloom: rgba(247, 240, 226, 0.36);
+  --tm-ink-wash: radial-gradient(ellipse at 50% 48%, rgba(30, 26, 21, 0.34) 0%, rgba(4, 3, 3, 0.88) 58%, #000000 100%);
+  --tm-art-opacity: 0.02;
+  --tm-art-saturate: 0;
+}
+
+.tm-overlay[data-tm-style="ink"][data-tm-theme="gold"] {
+  --tm-bg: #000000;
+  --tm-ink-color: #f5d08a;
+  --tm-ink-seal: #c83e2b;
+  --tm-ink-bloom: rgba(243, 196, 107, 0.4);
+  --tm-ink-wash: radial-gradient(ellipse at 50% 48%, rgba(36, 26, 12, 0.38) 0%, rgba(5, 4, 2, 0.88) 58%, #000000 100%);
+  --tm-art-opacity: 0.04;
+  --tm-art-saturate: 0.25;
+}
+
+.tm-overlay[data-tm-style="ink"][data-tm-theme="neon"] {
+  --tm-bg: #000000;
+  --tm-ink-color: #e6faff;
+  --tm-ink-seal: #ff2d55;
+  --tm-ink-bloom: rgba(56, 232, 255, 0.42);
+  --tm-ink-wash: radial-gradient(ellipse at 50% 48%, rgba(12, 24, 36, 0.4) 0%, rgba(3, 5, 10, 0.88) 58%, #000000 100%);
+  --tm-art-opacity: 0.05;
+  --tm-art-saturate: 0.65;
+}
+
+.tm-overlay[data-tm-style="ink"] .tm-bg-glow {
+  opacity: 0.14;
+}
+
+/* Deep AMOLED matte black cardstock vignette + organic fine paper grain */
+.tm-overlay[data-tm-style="ink"] .tm-stage::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background: var(--tm-ink-wash);
+}
+
+.tm-overlay[data-tm-style="ink"] .tm-stage::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0.065;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.82' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23g)'/%3E%3C/svg%3E");
+  background-size: 220px 220px;
+  mix-blend-mode: soft-light;
+}
+
+.tm-overlay[data-tm-style="ink"] .tm-block {
+  position: absolute;
+  align-items: center;
+  text-align: center;
+  padding: 0.3em 0.55em;
+  opacity: 0.06;
+  filter: blur(4.8px);
+  transition: opacity 0.72s cubic-bezier(0.22, 1, 0.36, 1),
+              filter 0.72s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.tm-overlay[data-tm-style="ink"] .tm-block.is-active {
   opacity: 1;
   filter: blur(0px);
 }
 
-.tm-overlay[data-tm-style="wave"] .tm-block.is-past {
-  opacity: 0.2;
-  filter: blur(1.4px);
+.tm-overlay[data-tm-style="ink"] .tm-block.is-past {
+  opacity: 0.16;
+  filter: blur(1.8px);
 }
 
-.tm-overlay[data-tm-style="wave"] .tm-block.is-far {
+.tm-overlay[data-tm-style="ink"] .tm-block.is-far {
   opacity: 0;
+  filter: blur(5px);
   pointer-events: none;
 }
 
-.tm-overlay[data-tm-style="wave"] .tm-row {
-  justify-content: center;
-  text-align: center;
-  column-gap: 0.52em;
-  row-gap: 0.24em;
-}
-
-.tm-overlay[data-tm-style="wave"] .tm-word {
-  position: relative;
-  padding-bottom: 0.08em;
-  transition:
-    color 0.28s ease,
-    opacity 0.34s ease,
-    text-shadow 0.34s ease,
-    transform 0.46s cubic-bezier(0.22, 1.32, 0.36, 1);
-}
-
-.tm-overlay[data-tm-style="wave"] .tm-word::after {
+/* Subtle crimson Hanko seal stamp marking the active stanza */
+.tm-overlay[data-tm-style="ink"] .tm-block::before {
   content: "";
   position: absolute;
-  left: 6%;
-  right: 6%;
-  bottom: -0.02em;
-  height: 3px;
+  left: -0.45rem;
+  top: 50%;
+  width: 6px;
+  height: 22px;
+  border-radius: 2px;
+  background: var(--tm-ink-seal);
+  box-shadow: 0 0 18px color-mix(in srgb, var(--tm-ink-seal) 68%, transparent);
+  transform: translate(-100%, -50%) scaleY(0);
+  opacity: 0;
+  transform-origin: center bottom;
+  transition: transform 0.48s cubic-bezier(0.22, 1.18, 0.36, 1), opacity 0.42s ease;
+  pointer-events: none;
+}
+
+.tm-overlay[data-tm-style="ink"] .tm-block.is-rtl::before {
+  left: auto;
+  right: -0.45rem;
+  transform: translate(100%, -50%) scaleY(0);
+}
+
+.tm-overlay[data-tm-style="ink"] .tm-block.is-active::before {
+  transform: translate(-100%, -50%) scaleY(1);
+  opacity: 0.92;
+}
+
+.tm-overlay[data-tm-style="ink"] .tm-block.is-rtl.is-active::before {
+  transform: translate(100%, -50%) scaleY(1);
+  opacity: 0.92;
+}
+
+.tm-overlay[data-tm-style="ink"] .tm-row {
+  justify-content: center;
+  text-align: center;
+  column-gap: 0.44em;
+  row-gap: 0.14em;
+  line-height: 1.38;
+  padding: 0.08em 0.18em;
+}
+
+/* Handwritten script typography for English/Latin lyrics */
+.tm-overlay[data-tm-style="ink"] .tm-block:not(.is-rtl) .tm-word {
+  font-family: "Great Vibes", "Euphoria Script", "Allura", "Snell Roundhand", "Brush Script MT", "Apple Chancery", "Zapfino", cursive;
+  font-weight: 400;
+  letter-spacing: 0.015em;
+  font-style: normal;
+  padding: 0.14em 0.22em 0.18em;
+  margin: 0 -0.06em;
+  line-height: 1.36;
+}
+
+.tm-overlay[data-tm-style="ink"] .tm-block:not(.is-rtl) .tm-word.is-lg {
+  font-size: clamp(3.15rem, 7.6vw, 6.4rem);
+}
+.tm-overlay[data-tm-style="ink"] .tm-block:not(.is-rtl) .tm-word.is-md {
+  font-size: clamp(2.55rem, 5.9vw, 4.95rem);
+}
+.tm-overlay[data-tm-style="ink"] .tm-block:not(.is-rtl) .tm-word.is-sm {
+  font-size: clamp(2.05rem, 4.6vw, 3.85rem);
+}
+
+/* Preserve crisp Persian ligatures when lyrics are RTL */
+.tm-overlay[data-tm-style="ink"] .tm-block.is-rtl .tm-word {
+  font-family: "IranNastaliq", "IranNastaliq-Web", var(--font-fa, "Vazirmatn"), sans-serif;
+  font-weight: 700;
+  letter-spacing: 0 !important;
+  padding: 0.08em 0.14em;
+  line-height: 1.55;
+}
+
+.tm-overlay[data-tm-style="ink"] .tm-word {
+  position: relative;
+  color: var(--tm-ink-color);
+  will-change: clip-path, transform, opacity, filter;
+  transform-origin: left center;
+  transition:
+    color 0.42s ease,
+    opacity 0.48s ease,
+    text-shadow 0.56s ease,
+    transform 0.68s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.tm-overlay[data-tm-style="ink"] .tm-block.is-rtl .tm-word {
+  transform-origin: right center;
+}
+
+/* Undrawn ink word — hidden behind brush-wipe mask */
+.tm-overlay[data-tm-style="ink"] .tm-word.is-future {
+  opacity: 0;
+  color: var(--tm-ink-color);
+  clip-path: inset(-32% 108% -32% -16%);
+  filter: blur(5px);
+  transform: translate3d(-0.14em, 0.08em, 0) scale(1.04) rotate(-1.2deg);
+}
+
+.tm-overlay[data-tm-style="ink"] .tm-block.is-rtl .tm-word.is-future {
+  clip-path: inset(-32% -16% -32% 108%);
+  transform: translate3d(0.14em, 0.08em, 0) scale(1.04) rotate(1.2deg);
+}
+
+/* Active word — smooth live calligraphy stroke + wet sumi-e ink bleed */
+.tm-overlay[data-tm-style="ink"] .tm-word.is-current {
+  opacity: 1;
+  color: var(--tm-ink-color);
+  clip-path: inset(-32% -20% -32% -20%);
+  filter: url(#tm-ink-bleed-active);
+  text-shadow:
+    0 0 18px var(--tm-ink-bloom),
+    0 0 42px color-mix(in srgb, var(--tm-ink-seal) 20%, transparent),
+    0 8px 26px rgba(0, 0, 0, 0.72);
+  transform: translate3d(0, -0.02em, 0) scale(1.06) rotate(0deg);
+  animation: tmInkWrite var(--tm-word-dur, 0.62s) cubic-bezier(0.22, 0.88, 0.24, 1) 1 both;
+}
+
+.tm-overlay[data-tm-style="ink"] .tm-block.is-rtl .tm-word.is-current {
+  animation-name: tmInkWriteRtl;
+}
+
+/* Settled word — dried organic ink edge resting on paper */
+.tm-overlay[data-tm-style="ink"] .tm-word.is-past {
+  opacity: 0.92;
+  color: color-mix(in srgb, var(--tm-ink-color) 90%, transparent);
+  clip-path: inset(-32% -20% -32% -20%);
+  filter: url(#tm-ink-bleed-soft);
+  text-shadow:
+    0 0 12px color-mix(in srgb, var(--tm-ink-bloom) 45%, transparent),
+    0 6px 20px rgba(0, 0, 0, 0.56);
+  transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+}
+
+/* Tapered ink brush underline bleeding under the active word */
+.tm-overlay[data-tm-style="ink"] .tm-word::after {
+  content: "";
+  position: absolute;
+  left: -4%;
+  right: -6%;
+  bottom: 0.08em;
+  height: 2.5px;
   border-radius: 999px;
-  background: linear-gradient(90deg, transparent, var(--tm-accent), #fff, var(--tm-accent), transparent);
-  box-shadow: 0 0 14px var(--tm-accent-glow);
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--tm-ink-seal) 86%, var(--tm-ink-color)) 18%,
+    var(--tm-ink-color) 55%,
+    color-mix(in srgb, var(--tm-ink-color) 35%, transparent) 84%,
+    transparent 100%
+  );
+  filter: url(#tm-ink-bleed-soft);
+  transform-origin: left center;
   transform: scaleX(0);
   opacity: 0;
-  transition: transform 0.36s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.28s ease;
+  transition: transform 0.58s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.48s ease;
+  pointer-events: none;
 }
 
-.tm-overlay[data-tm-style="wave"] .tm-word.is-future {
-  opacity: 0.22;
-  color: var(--tm-fg);
-  transform: translate3d(0, 0.24em, 0) scale(0.92);
+.tm-overlay[data-tm-style="ink"] .tm-block.is-rtl .tm-word::after {
+  transform-origin: right center;
 }
 
-.tm-overlay[data-tm-style="wave"] .tm-word.is-past {
-  opacity: 0.94;
-  color: var(--tm-fg);
-  text-shadow: 0 0 16px color-mix(in srgb, var(--tm-accent) 28%, transparent);
-  transform: translate3d(0, -0.04em, 0) scale(1);
-}
-
-.tm-overlay[data-tm-style="wave"] .tm-word.is-current {
-  opacity: 1;
-  color: var(--tm-accent);
-  text-shadow:
-    0 0 24px var(--tm-accent-glow),
-    0 0 56px color-mix(in srgb, var(--tm-accent) 48%, transparent);
-  transform: translate3d(0, -0.22em, 0) scale(1.12);
-  animation: tmWaveFloat 1.2s ease-in-out infinite alternate;
-}
-
-.tm-overlay[data-tm-style="wave"] .tm-word.is-current::after {
+.tm-overlay[data-tm-style="ink"] .tm-word.is-current::after {
   transform: scaleX(1);
-  opacity: 1;
+  opacity: 0.78;
 }
 
-@keyframes tmWaveFloat {
-  0% { transform: translate3d(0, -0.18em, 0) scale(1.1); }
-  100% { transform: translate3d(0, -0.28em, 0) scale(1.13); }
+@keyframes tmInkWrite {
+  0% {
+    opacity: 0.15;
+    clip-path: inset(-32% 108% -32% -16%);
+    transform: translate3d(-0.1em, 0.07em, 0) scale(1.09) rotate(-1deg);
+  }
+  18% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    clip-path: inset(-32% -20% -32% -20%);
+    transform: translate3d(0, -0.02em, 0) scale(1.06) rotate(0deg);
+  }
+}
+
+@keyframes tmInkWriteRtl {
+  0% {
+    opacity: 0.15;
+    clip-path: inset(-32% -16% -32% 108%);
+    transform: translate3d(0.1em, 0.07em, 0) scale(1.09) rotate(1deg);
+  }
+  18% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 1;
+    clip-path: inset(-32% -20% -32% -20%);
+    transform: translate3d(0, -0.02em, 0) scale(1.06) rotate(0deg);
+  }
 }
 
 /* ════════════════════════════════════════════════════════════════
@@ -1152,7 +1387,7 @@
   .tm-eq-bar,
   .tm-overlay[data-tm-style="cinema"] .tm-block.is-active,
   .tm-overlay[data-tm-style="glitch"] .tm-word.is-current,
-  .tm-overlay[data-tm-style="wave"] .tm-word.is-current {
+  .tm-overlay[data-tm-style="ink"] .tm-word.is-current {
     animation: none !important;
   }
   .tm-camera,

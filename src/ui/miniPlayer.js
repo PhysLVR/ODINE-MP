@@ -126,7 +126,7 @@ function copyThemeAndStyles(targetDoc) {
   const srcRoot = document.documentElement;
   const dstRoot = targetDoc.documentElement;
   dstRoot.lang = srcRoot.lang || 'fa';
-  dstRoot.dir = srcRoot.dir || 'rtl';
+  dstRoot.dir = 'ltr';
   if (srcRoot.dataset.theme) dstRoot.dataset.theme = srcRoot.dataset.theme;
   if (srcRoot.dataset.accent) dstRoot.dataset.accent = srcRoot.dataset.accent;
 
