@@ -227,7 +227,7 @@ export function initKineticLyrics(handlers = {}) {
   overlay.innerHTML = `
     <svg class="tm-ink-defs" aria-hidden="true" width="0" height="0">
       <defs>
-        <filter id="tm-ink-bleed-active" x="-25%" y="-35%" width="150%" height="170%" color-interpolation-filters="sRGB">
+        <filter id="tm-ink-bleed-active" x="-35%" y="-100%" width="170%" height="300%" color-interpolation-filters="sRGB">
           <feTurbulence id="tm-ink-turb-active" type="fractalNoise" baseFrequency="0.032 0.052" numOctaves="3" seed="7" result="noise"/>
           <feDisplacementMap id="tm-ink-disp-active" in="SourceGraphic" in2="noise" scale="5.8" xChannelSelector="R" yChannelSelector="G" result="disp"/>
           <feGaussianBlur in="disp" stdDeviation="0.55" result="blur"/>
@@ -236,7 +236,7 @@ export function initKineticLyrics(handlers = {}) {
             <feMergeNode in="disp"/>
           </feMerge>
         </filter>
-        <filter id="tm-ink-bleed-soft" x="-15%" y="-25%" width="130%" height="150%" color-interpolation-filters="sRGB">
+        <filter id="tm-ink-bleed-soft" x="-30%" y="-100%" width="160%" height="300%" color-interpolation-filters="sRGB">
           <feTurbulence type="fractalNoise" baseFrequency="0.042 0.064" numOctaves="2" seed="19" result="noise"/>
           <feDisplacementMap in="SourceGraphic" in2="noise" scale="2.4" xChannelSelector="R" yChannelSelector="G"/>
         </filter>

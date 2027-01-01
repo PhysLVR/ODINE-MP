@@ -672,12 +672,17 @@
 }
 
 /* Preserve crisp Persian ligatures when lyrics are RTL */
+.tm-overlay[data-tm-style="ink"] .tm-block.is-rtl .tm-row {
+  line-height: 1.95;
+  padding: 0.28em 0.24em 0.34em;
+}
+
 .tm-overlay[data-tm-style="ink"] .tm-block.is-rtl .tm-word {
   font-family: "IranNastaliq", "IranNastaliq-Web", var(--font-fa, "Vazirmatn"), sans-serif;
   font-weight: 700;
   letter-spacing: 0 !important;
-  padding: 0.08em 0.14em;
-  line-height: 1.55;
+  padding: 0.42em 0.24em 0.5em;
+  line-height: 1.95;
 }
 
 .tm-overlay[data-tm-style="ink"] .tm-word {
@@ -706,7 +711,7 @@
 }
 
 .tm-overlay[data-tm-style="ink"] .tm-block.is-rtl .tm-word.is-future {
-  clip-path: inset(-32% -16% -32% 108%);
+  clip-path: inset(-120% -24% -120% 108%);
   transform: translate3d(0.14em, 0.08em, 0) scale(1.04) rotate(1.2deg);
 }
 
@@ -726,6 +731,7 @@
 }
 
 .tm-overlay[data-tm-style="ink"] .tm-block.is-rtl .tm-word.is-current {
+  clip-path: none;
   -webkit-mask-image: linear-gradient(252deg, #000 calc(var(--tm-ink-p, 100%) - 18%), rgba(0, 0, 0, 0.35) calc(var(--tm-ink-p, 100%) - 4%), transparent calc(var(--tm-ink-p, 100%) + 8%));
   mask-image: linear-gradient(252deg, #000 calc(var(--tm-ink-p, 100%) - 18%), rgba(0, 0, 0, 0.35) calc(var(--tm-ink-p, 100%) - 4%), transparent calc(var(--tm-ink-p, 100%) + 8%));
   animation-name: tmInkWriteRtl;
@@ -743,6 +749,10 @@
     0 0 10px color-mix(in srgb, var(--tm-ink-bloom) 32%, transparent),
     0 6px 18px rgba(0, 0, 0, 0.72);
   transform: translate3d(0, 0, 0) scale(1) rotate(0deg);
+}
+
+.tm-overlay[data-tm-style="ink"] .tm-block.is-rtl .tm-word.is-past {
+  clip-path: none;
 }
 
 /* No underline under words in ink mode */
